@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Computer Use Agent</title>
+    <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+    <div class="app-container">
+        <!-- ────────── Left Panel ────────── -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <h1>🤖 AI Agent</h1>
+                <p class="subtitle">Computer Use Preview</p>
+            </div>
+
+            <!-- Task Input -->
+            <div class="task-input-section">
+                <label for="taskInput">Describe the task you want to complete:</label>
+                <textarea
+                    id="taskInput"
+                    placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results"
+                    rows="4"
+                    
+                ></textarea>
+
+                <div class="input-options">
+                    <div class="option-row">
+                        <label for="maxIterations">Max steps:</label>
+                        <input type="number" id="maxIterations" value="30" min="1" max="100" />
+                    </div>
+                </div>
+
+                <button id="btnRun" class="btn-primary" onclick="startTask()">
+                    ▶ Start
+                </button>
+                <button id="btnStop" class="btn-danger" onclick="stopTask()" disabled>
+                    ⏹ Stop
+                </button>
+            </div>
+
+            <!-- Saved Tasks -->
+            <div class="saved-tasks-section">
+                <div class="section-header">
+                    <h3>📋 Saved Tasks</h3>
+                    <button class="btn-small" onclick="loadSavedTasks()">Refresh</button>
+                </div>
+                <div id="savedTasksList" class="saved-tasks-list">
+                    <p class="empty-hint">No saved tasks</p>
+                </div>
+            </div>
+        </aside>
+
+        <!-- ────────── Main Content Area ────────── -->
+        <main class="main-content">
+            <!-- Status bar -->
+            <div class="status-bar">
+                <span id="statusIndicator" class="status-dot status-idle"></span>
+                <span id="statusText">Ready</span>
+                <span id="stepCounter" class="step-counter"></span>
+            </div>
+
+            <!-- Screenshot display area -->
+            <div class="screenshot-area">
+                <div id="screenshotPlaceholder" class="screenshot-placeholder">
+                    <p>🖥️ Waiting for task execution...</p>
+                    <p class="hint">Enter a task description and click "Start"</p>
+                </div>
+                <img id="screenshotImg" class="screenshot-img" style="display: none" />
+            </div>
+
+            <!-- Execution Log -->
+            <div class="log-section">
+                <div class="section-header">
+                    <h3>📝 Execution Log</h3>
+                    <button class="btn-small" onclick="clearLog()">Clear</button>
+                </div>
+                <div id="logContainer" class="log-container">
+                    <div class="log-entry log-info">System ready, waiting for task input...</div>
+                </div>
+            </div>
+        </main>
+
+            <!-- ────────── Right Steps Panel ────────── -->
+        <aside class="steps-panel">
+            <div class="section-header">
+                <h3>📌 Execution Steps</h3>
+            </div>
+            <div id="stepsContainer" class="steps-container">
+                <p class="empty-hint">No steps executed yet</p>
+            </div>
+        </aside>
+    </div>
+
+    <script src="/static/js/app.js"></script>
+</body>
+</html>

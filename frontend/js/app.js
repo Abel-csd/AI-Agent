@@ -1,0 +1,369 @@
+/**
+ * AI Computer Use Agent - Frontend Logic
+ */
+
+// ════════════════════════ Global State ════════════════════════
+let ws = null;
+let isRunning = false;
+let currentStepCount = 0;
+
+// ════════════════════════ DOM Elements ════════════════════════
+const $ = (sel) => document.querySelector(sel);
+const taskInput = $("#taskInput");
+const maxIterations = $("#maxIterations");
+const btnRun = $("#btnRun");
+const btnStop = $("#btnStop");
+const statusIndicator = $("#statusIndicator");
+const statusText = $("#statusText");
+const stepCounter = $("#stepCounter");
+const screenshotPlaceholder = $("#screenshotPlaceholder");
+const screenshotImg = $("#screenshotImg");
+const logContainer = $("#logContainer");
+const stepsContainer = $("#stepsContainer");
+const savedTasksList = $("#savedTasksList");
+
+// ════════════════════════ WebSocket ════════════════════════
+function connectWebSocket() {
+    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocol}//${location.host}/ws`;
+
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+        addLog("Connected to server", "info");
+        setStatus("idle", "Ready");
+    };
+
+    ws.onclose = () => {
+        addLog("Disconnected from server, reconnecting in 3 seconds...", "warning");
+        setStatus("error", "Disconnected");
+        setTimeout(connectWebSocket, 3000);
+    };
+
+    ws.onerror = (err) => {
+        addLog("WebSocket connection error", "error");
+    };
+
+    ws.onmessage = (event) => {
+        try {
+            const msg = JSON.parse(event.data);
+            handleServerMessage(msg);
+        } catch (e) {
+            console.error("Failed to parse message:", e);
+        }
+    };
+}
+
+// ════════════════════════ Message Handling ════════════════════════
+function handleServerMessage(msg) {
+    const { type, data } = msg;
+
+    switch (type) {
+        case "status":
+            handleStatusUpdate(data);
+            break;
+
+        case "step":
+            handleStepUpdate(data);
+            break;
+
+        case "screenshot":
+            updateScreenshot(data.screenshot);
+            break;
+
+        case "ai_message":
+            if (data.messages) {
+                data.messages.forEach((m) => addLog(`🧠 ${m}`, "ai"));
+            }
+            break;
+
+        case "reasoning":
+            if (data.messages) {
+                addLog(`💡 ── AI Reasoning Process (round ${data.iteration || '?'}) ──`, "reasoning");
+                data.messages.forEach((m) => addLog(`   ${m}`, "reasoning"));
+            }
+            break;
+
+        case "safety_check":
+            if (data.checks) {
+                data.checks.forEach((c) =>
+                    addLog(`⚠️ Safety check [${c.code}]: ${c.message}`, "warning")
+                );
+            }
+            break;
+
+        case "cached_hit":
+            addLog(`📦 ${data.message}`, "success");
+            addLog(`   Original task: ${data.task_description}`, "info");
+            addLog(`   Steps: ${data.step_count}`, "info");
+            break;
+
+        case "complete":
+            handleComplete(data);
+            break;
+
+        case "final_result":
+            handleFinalResult(data);
+            break;
+
+        case "error":
+            addLog(`❌ Error: ${data.message}`, "error");
+            break;
+
+        case "tasks_list":
+            renderSavedTasks(data.tasks);
+            break;
+
+        case "pong":
+            break;
+
+        default:
+            console.log("Unhandled message type:", type, data);
+    }
+}
+
+function handleStatusUpdate(data) {
+    const statusMap = {
+        initializing: "Initializing...",
+        launching_browser: "Launching browser...",
+        checking_cache: "Checking cache...",
+        planning: "AI is planning actions...",
+        executing: "Executing actions...",
+        retrying: `Retrying step ${data.step_index} (attempt ${data.retry})...`,
+        replaying: "Replaying cached actions...",
+        replay_failed_fallback: "Cache replay failed, re-executing...",
+        cancelling: "Cancelling task...",
+        cancelled: data.message || "Task cancelled",
+        ai_done: data.message || "AI considers task complete",
+    };
+
+    const text = statusMap[data.status] || data.status;
+    setStatus("running", text);
+    addLog(`📡 ${text}`, "info");
+}
+
+function handleStepUpdate(data) {
+    currentStepCount = data.step_index;
+    stepCounter.textContent = data.total_steps
+        ? `Step ${data.step_index} / ${data.total_steps}`
+        : `Step ${data.step_index}`;
+
+    // Update screenshot
+    if (data.screenshot) {
+        updateScreenshot(data.screenshot);
+    }
+
+    // Add step card
+    addStepCard(data);
+
+    // Log
+    const icon = data.success ? "✅" : "❌";
+    const replayTag = data.is_replay ? " [Replay]" : "";
+    addLog(
+        `${icon} Step ${data.step_index}: ${data.action_type} - ${data.action_detail}${replayTag}`,
+        data.success ? "success" : "error"
+    );
+}
+
+function handleComplete(data) {
+    isRunning = false;
+    btnRun.disabled = false;
+    btnStop.disabled = true;
+
+    if (data.success) {
+        setStatus("complete", `Task complete (${data.total_steps} steps)`);
+        addLog(`🎉 ${data.message}`, "success");
+    } else {
+        setStatus("error", "Task failed");
+        addLog(`💔 ${data.message}`, "error");
+    }
+
+    // Refresh saved tasks
+    loadSavedTasks();
+}
+
+function handleFinalResult(data) {
+    if (!isRunning) return; // Already handled via complete
+    handleComplete(data);
+}
+
+// ════════════════════════ UI Updates ════════════════════════
+function setStatus(state, text) {
+    statusIndicator.className = `status-dot status-${state}`;
+    statusText.textContent = text;
+}
+
+function updateScreenshot(base64Data) {
+    if (!base64Data) return;
+    screenshotPlaceholder.style.display = "none";
+    screenshotImg.style.display = "block";
+    screenshotImg.src = `data:image/png;base64,${base64Data}`;
+}
+
+function addLog(message, level = "info") {
+    const entry = document.createElement("div");
+    entry.className = `log-entry log-${level}`;
+    const time = new Date().toLocaleTimeString("en-US", { hour12: false });
+    entry.textContent = `[${time}] ${message}`;
+    logContainer.appendChild(entry);
+    logContainer.scrollTop = logContainer.scrollHeight;
+}
+
+function clearLog() {
+    logContainer.innerHTML = "";
+    addLog("Log cleared", "info");
+}
+
+function addStepCard(data) {
+    // Clear placeholder on first insert
+    if (stepsContainer.querySelector(".empty-hint")) {
+        stepsContainer.innerHTML = "";
+    }
+
+    const card = document.createElement("div");
+    let stateClass = data.success ? "step-success" : "step-failed";
+    if (data.is_replay) stateClass = "step-replay";
+
+    card.className = `step-item ${stateClass}`;
+    card.id = `step-${data.step_index}`;
+
+    let badgeClass = data.success ? "badge-success" : "badge-failed";
+    let badgeText = data.success ? "Success" : "Failed";
+    if (data.is_replay) {
+        badgeClass = "badge-replay";
+        badgeText = "Replay";
+    }
+
+    card.innerHTML = `
+        <div class="step-header">
+            <span class="step-number">Step ${data.step_index}</span>
+            <span class="step-badge ${badgeClass}">${badgeText}</span>
+        </div>
+        <div class="step-action">${data.action_type}</div>
+        <div class="step-detail">${data.action_detail}</div>
+    `;
+
+    stepsContainer.appendChild(card);
+    stepsContainer.scrollTop = stepsContainer.scrollHeight;
+}
+
+function resetUI() {
+    currentStepCount = 0;
+    stepCounter.textContent = "";
+    stepsContainer.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
+    screenshotPlaceholder.style.display = "flex";
+    screenshotImg.style.display = "none";
+}
+
+// ════════════════════════ Task Operations ════════════════════════
+function startTask() {
+    const task = taskInput.value.trim();
+    if (!task) {
+        addLog("⚠️ Please enter a task description", "warning");
+        return;
+    }
+
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        addLog("❌ Not connected to server", "error");
+        return;
+    }
+
+    isRunning = true;
+    btnRun.disabled = true;
+    btnStop.disabled = false;
+    resetUI();
+
+    setStatus("running", "Submitting task...");
+    addLog(`🚀 Submit task: ${task}`, "info");
+
+    ws.send(
+        JSON.stringify({
+            action: "run_task",
+            task: task,
+            max_iterations: parseInt(maxIterations.value) || 30,
+        })
+    );
+}
+
+function stopTask() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "stop_task" }));
+    }
+    addLog("⚠️ Requesting task stop...", "warning");
+    setStatus("running", "Cancelling...");
+    // UI state will be updated after receiving complete/status message from backend
+}
+
+// ════════════════════════ Saved Tasks ════════════════════════
+function loadSavedTasks() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "get_tasks" }));
+    } else {
+        // Load via HTTP
+        fetch("/api/tasks")
+            .then((res) => res.json())
+            .then((data) => renderSavedTasks(data.tasks))
+            .catch((err) => console.error("Failed to load tasks:", err));
+    }
+}
+
+function renderSavedTasks(tasks) {
+    if (!tasks || tasks.length === 0) {
+        savedTasksList.innerHTML = '<p class="empty-hint">No saved tasks</p>';
+        return;
+    }
+
+    savedTasksList.innerHTML = tasks
+        .map(
+            (t) => `
+        <div class="saved-task-item" onclick="reuseTask('${escapeHtml(t.task_description)}')">
+            <div class="task-desc">${escapeHtml(t.task_description)}</div>
+            <div class="task-meta">
+                ${t.step_count} steps  ·  success ${t.success_count} times  ·  ${formatDate(t.created_at)}
+            </div>
+        </div>
+    `
+        )
+        .join("");
+}
+
+function reuseTask(description) {
+    taskInput.value = description;
+    addLog(`📦 Loaded saved task: ${description}`, "info");
+}
+
+// ════════════════════════ Utility Functions ════════════════════════
+function escapeHtml(str) {
+    const div = document.createElement("div");
+    div.textContent = str;
+    return div.innerHTML;
+}
+
+function formatDate(isoStr) {
+    if (!isoStr) return "";
+    try {
+        const d = new Date(isoStr);
+        return d.toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    } catch {
+        return isoStr;
+    }
+}
+
+// ════════════════════════ Initialization ════════════════════════
+document.addEventListener("DOMContentLoaded", () => {
+    connectWebSocket();
+    loadSavedTasks();
+
+    // Ctrl+Enter shortcut
+    taskInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            startTask();
+        }
+    });
+});
