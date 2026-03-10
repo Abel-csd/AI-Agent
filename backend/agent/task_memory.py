@@ -93,8 +93,10 @@ def save_successful_task(task_description: str, steps: list[dict], metadata: Opt
             "step_index": int,
             "action_type": str,
             "action_detail": str,
-            "action_raw": dict   (raw action data for replay)
-        }
+            "action_raw": dict,   (raw action data for replay)
+            "goal": str,          (what this action aims to achieve, from AI [Next step plan])
+            "reason": str,        (why this action is taken, from AI reasoning summary)
+         }
     metadata : dict, optional
         Additional info such as environment, display_width, etc.
     """
