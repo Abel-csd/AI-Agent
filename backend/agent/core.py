@@ -511,6 +511,14 @@ class ComputerUseAgent:
                     f"🎯 AI decided action: {action_desc}",
                 ]})
 
+                # Fallback: computer_use_preview responses often contain only reasoning+computer_call
+                # items (no text item), so action_goal may still be "". Use the reasoning summary
+                # as goal (first message, truncated), and action_desc as the last resort.
+                if not action_goal:
+                    action_goal = reasoning_messages[0][:200] if reasoning_messages else action_desc
+                if not action_reason:
+                    action_reason = action_desc
+
                 # Safety checks
                 acknowledged_checks = []
                 if hasattr(computer_call, "pending_safety_checks") and computer_call.pending_safety_checks:
@@ -549,6 +557,8 @@ class ComputerUseAgent:
                         "retry": retry,
                         "screenshot": screenshot_b64,
                         "is_replay": False,
+                        "goal": action_goal,
+                        "reason": action_reason,
                     })
 
                     # Action result verification log

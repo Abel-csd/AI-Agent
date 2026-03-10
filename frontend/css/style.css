@@ -483,6 +483,21 @@ textarea:focus {
     margin-top: 2px;
 }
 
+.step-goal,
+.step-reason {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    margin-top: 4px;
+    line-height: 1.4;
+    border-top: 1px solid var(--bg-hover);
+    padding-top: 4px;
+}
+
+.step-meta-label {
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
 /* ────────── Scrollbar ────────── */
 ::-webkit-scrollbar {
     width: 6px;
