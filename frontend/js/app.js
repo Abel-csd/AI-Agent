@@ -234,9 +234,6 @@ function addStepCard(data) {
         badgeText = "Replay";
     }
 
-    const goalHtml = data.goal
-        ? `<div class="step-goal"><span class="step-meta-label">Goal:</span> ${data.goal}</div>`
-        : "";
     const reasonHtml = data.reason
         ? `<div class="step-reason"><span class="step-meta-label">Reason:</span> ${data.reason}</div>`
         : "";
@@ -248,7 +245,6 @@ function addStepCard(data) {
         </div>
         <div class="step-action">${data.action_type}</div>
         <div class="step-detail">${data.action_detail}</div>
-        ${goalHtml}
         ${reasonHtml}
     `;
 

@@ -105,16 +105,6 @@ def _action_to_dict(action) -> dict:
             result[attr] = val
     return result
 
-def _extract_next_step_plan(text: str) -> str:
-    """
-    Extract the [Next step plan] section from the AI's text output.
-    Falls back to the first 300 characters of the full text if no section is found.
-    """
-    import re
-    match = re.search(r'\[Next step plan\](.*?)(?=\[|$)', text, re.DOTALL | re.IGNORECASE)
-    if match:
-        return match.group(1).strip()
-    return text.strip()[:300]
 
 def _describe_action(action) -> str:
     """Translate an action object into a human-readable English description."""
@@ -273,7 +263,6 @@ class ComputerUseAgent:
                 "success": result["success"],
                 "screenshot": screenshot_b64,
                 "is_replay": True,
-                "goal": step.get("goal", ""),
                 "reason": step.get("reason", ""),
             })
 
@@ -473,23 +462,8 @@ class ComputerUseAgent:
                 if reasoning_messages:
                     await self._notify("reasoning", {"messages": reasoning_messages, "iteration": iteration + 1})
 
-                # Extract goal (from AI text output) and reason (from reasoning summary)
-                # for storing alongside each saved action step.
-                action_goal = ""
+                # Extract reason (from reasoning summary) for storing alongside each saved action step.
                 action_reason = " | ".join(reasoning_messages) if reasoning_messages else ""
-                for item in response.output:
-                    item_type = getattr(item, "type", "")
-                    if item_type == "text" and hasattr(item, "text") and item.text:
-                        action_goal = _extract_next_step_plan(item.text)
-                        break
-                    elif item_type not in ("reasoning", "computer_call"):
-                        if hasattr(item, "content") and item.content:
-                            for c in item.content:
-                                if hasattr(c, "text") and c.text:
-                                    action_goal = _extract_next_step_plan(c.text)
-                                    break
-                        if action_goal:
-                            break
 
                 # Extract computer_call
                 computer_calls = [
@@ -511,11 +485,7 @@ class ComputerUseAgent:
                     f"🎯 AI decided action: {action_desc}",
                 ]})
 
-                # Fallback: computer_use_preview responses often contain only reasoning+computer_call
-                # items (no text item), so action_goal may still be "". Use the reasoning summary
-                # as goal (first message, truncated), and action_desc as the last resort.
-                if not action_goal:
-                    action_goal = reasoning_messages[0][:200] if reasoning_messages else action_desc
+                # Fallback: if no reasoning summary was returned, use the action description.
                 if not action_reason:
                     action_reason = action_desc
 
@@ -557,7 +527,6 @@ class ComputerUseAgent:
                         "retry": retry,
                         "screenshot": screenshot_b64,
                         "is_replay": False,
-                        "goal": action_goal,
                         "reason": action_reason,
                     })
 
@@ -584,7 +553,6 @@ class ComputerUseAgent:
                         "action_type": action_result["action_type"],
                         "action_detail": action_result["detail"],
                         "action_raw": _action_to_dict(action),
-                        "goal": action_goal,
                         "reason": action_reason,
                     })
 

@@ -483,7 +483,6 @@ textarea:focus {
     margin-top: 2px;
 }
 
-.step-goal,
 .step-reason {
     font-size: 0.72rem;
     color: var(--text-muted);
