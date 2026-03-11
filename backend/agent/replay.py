@@ -1,0 +1,237 @@
+"""
+Replay engine.
+Encapsulates all cached-task replay logic so ComputerUseAgent
+can stay focused on the live AI execution loop.
+
+Responsibilities:
+  - Look up cached task steps (try_replay_cached)
+  - Execute each cached step via the ActionExecutor (replay_steps)
+  - Verify each executed step with a lightweight AI vision call (verify_step_with_ai)
+"""
+
+import asyncio
+import logging
+from types import SimpleNamespace
+from typing import Callable, Awaitable, Optional
+
+from backend.config import settings
+from backend.agent.task_memory import find_matching_task
+from backend.agent.screenshot import take_screenshot
+
+logger = logging.getLogger(__name__)
+
+
+class ReplayEngine:
+    """
+    Stateless (per-task) helper that replays a cached action sequence
+    and verifies each step with a context-free AI vision call.
+
+    Dependencies are injected so the class has no hard coupling to
+    ComputerUseAgent and can be tested or reused independently.
+    """
+
+    def __init__(
+        self,
+        client,
+        executor,
+        notify_fn: Callable[[str, dict], Awaitable[None]],
+        is_cancelled_fn: Callable[[], bool],
+    ):
+        """
+        Parameters
+        ----------
+        client          : AsyncAzureOpenAI instance (for AI verification calls)
+        executor        : ActionExecutor instance
+        notify_fn       : async callable(msg_type, data) — forwards messages to the frontend
+        is_cancelled_fn : callable() -> bool — checked before each step
+        """
+        self.client = client
+        self.executor = executor
+        self._notify = notify_fn
+        self._is_cancelled = is_cancelled_fn
+
+    # ──────────── Cache lookup ────────────
+
+    async def try_replay_cached(self, task: str) -> Optional[list[dict]]:
+        """
+        Search the memory store for a cached task matching *task*.
+        Returns the step list if found, otherwise ``None``.
+        """
+        cached = find_matching_task(task)
+        if not cached:
+            return None
+
+        await self._notify("cached_hit", {
+            "message": f"Found matching historical task (similarity: {cached.get('match_score', 0):.0%})",
+            "task_description": cached["task_description"],
+            "step_count": len(cached["steps"]),
+        })
+        return cached["steps"]
+
+    # ──────────── AI step verification ────────────
+
+    async def verify_step_with_ai(self, screenshot_b64: str, reason: str) -> dict:
+        """
+        Lightweight, context-free AI call to verify whether a replayed step succeeded
+        based on the post-execution screenshot.
+
+        Each call starts a fresh conversation (no previous_response_id, no tools,
+        no system instructions) to minimise token cost.
+
+        Returns
+        -------
+        dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
+        """
+        prompt = (
+            f"The following action was just performed on the computer: '{reason}'. "
+            "Based on the current screenshot, did this action complete successfully? "
+            "Reply with exactly 'YES' if it succeeded or 'NO' if it failed, "
+            "followed by a brief one-sentence explanation."
+        )
+        result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
+        try:
+            response = await self.client.responses.create(
+                model=settings.VISION_MODEL,
+                input=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {
+                            "type": "input_image",
+                            "image_url": f"data:image/png;base64,{screenshot_b64}",
+                        },
+                    ],
+                }],
+                truncation="auto",
+            )
+            usage = getattr(response, "usage", None)
+            if usage:
+                inp = getattr(usage, "input_tokens", 0) or 0
+                out = getattr(usage, "output_tokens", 0) or 0
+                result["input_tokens"] = inp
+                result["output_tokens"] = out
+                result["cost_usd"] = (
+                    inp * settings.VISION_COST_INPUT_PER_M / 1_000_000
+                    + out * settings.VISION_COST_OUTPUT_PER_M / 1_000_000
+                )
+            for item in getattr(response, "output", []):
+                text = ""
+                if getattr(item, "type", "") == "text":
+                    text = getattr(item, "text", "")
+                elif hasattr(item, "content"):
+                    for c in item.content:
+                        t = getattr(c, "text", "")
+                        if t:
+                            text = t
+                            break
+                if text:
+                    result["reply"] = text.strip()
+                    result["success"] = text.strip().upper().startswith("YES")
+                    return result
+            # No parseable reply — assume success to avoid blocking replay
+            return result
+        except Exception as e:
+            logger.error(f"Step AI verification failed: {e}")
+            result["success"] = False
+            result["reply"] = f"API error: {e}"
+            return result
+
+    # ──────────── Step replay loop ────────────
+
+    async def replay_steps(self, steps: list[dict]) -> bool:
+        """
+        Execute each cached step via the executor, then verify it with AI.
+        Returns ``True`` if all steps succeed, ``False`` on first failure or cancellation.
+        """
+        total_input_tokens = 0
+        total_output_tokens = 0
+        total_cost_usd = 0.0
+
+        for i, step in enumerate(steps):
+            if self._is_cancelled():
+                await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+                return False
+
+            raw = step.get("action_raw", {})
+            if not raw:
+                continue
+
+            action = SimpleNamespace(**raw)
+            result = await self.executor.execute(action)
+
+            await asyncio.sleep(0.5)
+            screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+
+            reason = step.get("reason", "") or result["detail"]
+
+            await self._notify("step", {
+                "step_index": i + 1,
+                "total_steps": len(steps),
+                "action_type": result["action_type"],
+                "action_detail": result["detail"],
+                "success": result["success"],
+                "screenshot": screenshot_b64,
+                "is_replay": True,
+                "reason": reason,
+            })
+
+            logger.info(
+                f"[Replay] Step {i + 1}/{len(steps)} executed: "
+                f"action={result['action_type']} success={result['success']} reason='{reason}'"
+            )
+
+            if not result["success"]:
+                await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
+                logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
+                return False
+
+            await self._notify("ai_message", {"messages": [
+                f"🔍 Verifying step {i + 1}/{len(steps)} with AI: '{reason}'",
+            ]})
+
+            verify = await self.verify_step_with_ai(screenshot_b64, reason)
+
+            inp = verify["input_tokens"]
+            out = verify["output_tokens"]
+            cost = verify["cost_usd"]
+            total_input_tokens += inp
+            total_output_tokens += out
+            total_cost_usd += cost
+
+            cost_msg = (
+                f"tokens: input={inp} output={out} "
+                f"cost=${cost:.6f}  "
+                f"[running total: input={total_input_tokens} output={total_output_tokens} total=${total_cost_usd:.6f}]"
+            )
+
+            logger.info(
+                f"[Replay] Step {i + 1} AI verification: success={verify['success']} "
+                f"reply='{verify['reply']}' {cost_msg}"
+            )
+
+            if verify["success"]:
+                await self._notify("ai_message", {"messages": [
+                    f"✅ AI confirmed step {i + 1} succeeded",
+                    f"💰 Step cost — {cost_msg}",
+                ]})
+            else:
+                await self._notify("ai_message", {"messages": [
+                    f"❌ AI determined step {i + 1} did not succeed: '{reason}'",
+                    f"   AI reply: {verify['reply']}",
+                    f"💰 Step cost — {cost_msg}",
+                ]})
+                await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
+                return False
+
+        total_tokens = total_input_tokens + total_output_tokens
+        summary_msg = (
+            f"📊 Replay verification total cost: "
+            f"input={total_input_tokens} tokens, "
+            f"output={total_output_tokens} tokens, "
+            f"total={total_tokens} tokens, "
+            f"cost=${total_cost_usd:.6f} USD"
+        )
+        logger.info(f"[Replay] {summary_msg}")
+        await self._notify("ai_message", {"messages": [summary_msg]})
+
+        return True
