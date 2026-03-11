@@ -14,6 +14,15 @@ class Settings:
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY", "")
     AZURE_OPENAI_MODEL: str = os.getenv("AZURE_OPENAI_MODEL", "computer-use-preview")
     AZURE_OPENAI_API_VERSION: str = os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview")
+    # Pricing for the main agent model (USD per 1 million tokens)
+    AGENT_COST_INPUT_PER_M: float = float(os.getenv("AGENT_COST_INPUT_PER_M", "3.0"))
+    AGENT_COST_OUTPUT_PER_M: float = float(os.getenv("AGENT_COST_OUTPUT_PER_M", "12.0"))
+
+    # Vision model used for lightweight step-verification (must support image inputs, e.g. gpt-4o)
+    VISION_MODEL: str = os.getenv("VISION_MODEL", "gpt-4o")
+    # Pricing for the vision model (USD per 1 million tokens)
+    VISION_COST_INPUT_PER_M: float = float(os.getenv("VISION_COST_INPUT_PER_M", "2.5"))
+    VISION_COST_OUTPUT_PER_M: float = float(os.getenv("VISION_COST_OUTPUT_PER_M", "10.0"))
 
     # ────────── Auth method: "key" or "aad" (Azure AD / DefaultAzureCredential) ──────────
     AUTH_METHOD: str = os.getenv("AUTH_METHOD", "key")

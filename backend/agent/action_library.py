@@ -35,7 +35,7 @@ KEY_MAPPING = {
     "f9": "f9", "f10": "f10", "f11": "f11", "f12": "f12",
     "home": "home", "end": "end",
     "pageup": "pageup", "pagedown": "pagedown",
-    "insert": "insert", "printscreen": "printscreen",
+    "insert": "insert",
 }
 
 
@@ -46,7 +46,6 @@ class ActionType(str, Enum):
     DRAG = "drag"
     KEYPRESS = "keypress"
     MOVE = "move"
-    SCREENSHOT = "screenshot"
     SCROLL = "scroll"
     TYPE = "type"
     WAIT = "wait"
@@ -95,11 +94,6 @@ ACTION_DESCRIPTIONS = {
             "x": "int - Target X",
             "y": "int - Target Y",
         },
-    },
-    ActionType.SCREENSHOT: {
-        "name": "screenshot",
-        "description": "Capture the current screen",
-        "parameters": {},
     },
     ActionType.SCROLL: {
         "name": "scroll",
@@ -256,10 +250,6 @@ class ActionExecutor:
         x, y = self._to_screen_coords(action.x, action.y)
         pyautogui.moveTo(x, y, duration=0.2)
         return f"Move mouse to ({action.x}, {action.y})→screen({x}, {y})"
-
-    def _handle_screenshot(self, action) -> str:
-        # The screenshot action itself needs no extra execution; screenshots are handled centrally by core
-        return "Screenshot requested"
 
     def _handle_scroll(self, action) -> str:
         scroll_x = getattr(action, "scroll_x", 0)

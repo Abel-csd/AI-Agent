@@ -233,11 +233,85 @@ class ComputerUseAgent:
         })
         return cached["steps"]
 
+    # ──────────── AI step verification (replay) ────────────
+
+    async def _verify_step_with_ai(self, screenshot_b64: str, reason: str) -> dict:
+        """
+        Send a standalone, context-free AI request to verify whether a replayed step
+        succeeded based on the post-execution screenshot.
+
+        Each call is an independent conversation (no previous_response_id, no tools,
+        no system instructions) to minimise token usage.
+
+        Returns
+        -------
+        dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
+        """
+        prompt = (
+            f"The following action was just performed on the computer: '{reason}'. "
+            "Based on the current screenshot, did this action complete successfully? "
+            "Reply with exactly 'YES' if it succeeded or 'NO' if it failed, "
+            "followed by a brief one-sentence explanation."
+        )
+        result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
+        try:
+            response = await self.client.responses.create(
+                model=settings.VISION_MODEL,
+                input=[{
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {
+                            "type": "input_image",
+                            "image_url": f"data:image/png;base64,{screenshot_b64}",
+                        },
+                    ],
+                }],
+                truncation="auto",
+            )
+            # Extract token usage
+            usage = getattr(response, "usage", None)
+            if usage:
+                inp = getattr(usage, "input_tokens", 0) or 0
+                out = getattr(usage, "output_tokens", 0) or 0
+                result["input_tokens"] = inp
+                result["output_tokens"] = out
+                result["cost_usd"] = (
+                    inp * settings.VISION_COST_INPUT_PER_M / 1_000_000
+                    + out * settings.VISION_COST_OUTPUT_PER_M / 1_000_000
+                )
+            # Parse YES/NO reply
+            for item in getattr(response, "output", []):
+                text = ""
+                if getattr(item, "type", "") == "text":
+                    text = getattr(item, "text", "")
+                elif hasattr(item, "content"):
+                    for c in item.content:
+                        t = getattr(c, "text", "")
+                        if t:
+                            text = t
+                            break
+                if text:
+                    result["reply"] = text.strip()
+                    result["success"] = text.strip().upper().startswith("YES")
+                    return result
+            # No parseable reply — assume success to avoid blocking replay
+            return result
+        except Exception as e:
+            logger.error(f"Step AI verification failed: {e}")
+            result["success"] = False
+            result["reply"] = f"API error: {e}"
+            return result
+
     # ──────────── Replay cached steps ────────────
 
     async def _replay_steps(self, steps: list[dict]) -> bool:
-        """Replay a list of cached operation steps."""
+        """Replay cached operation steps, verifying each one with AI after execution."""
         from types import SimpleNamespace
+
+        total_input_tokens = 0
+        total_output_tokens = 0
+        total_cost_usd = 0.0
 
         for i, step in enumerate(steps):
             if self._cancelled:
@@ -255,6 +329,8 @@ class ComputerUseAgent:
             await asyncio.sleep(0.5)
             screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
 
+            reason = step.get("reason", "") or result["detail"]
+
             await self._notify("step", {
                 "step_index": i + 1,
                 "total_steps": len(steps),
@@ -263,12 +339,69 @@ class ComputerUseAgent:
                 "success": result["success"],
                 "screenshot": screenshot_b64,
                 "is_replay": True,
-                "reason": step.get("reason", ""),
+                "reason": reason,
             })
+
+            logger.info(
+                f"[Replay] Step {i + 1}/{len(steps)} executed: "
+                f"action={result['action_type']} success={result['success']} reason='{reason}'"
+            )
 
             if not result["success"]:
                 await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
+                logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
                 return False
+
+            # ── AI verification (independent, context-free conversation) ──
+            await self._notify("ai_message", {"messages": [
+                f"🔍 Verifying step {i + 1}/{len(steps)} with AI: '{reason}'",
+            ]})
+
+            verify = await self._verify_step_with_ai(screenshot_b64, reason)
+
+            inp = verify["input_tokens"]
+            out = verify["output_tokens"]
+            cost = verify["cost_usd"]
+            total_input_tokens += inp
+            total_output_tokens += out
+            total_cost_usd += cost
+
+            cost_msg = (
+                f"tokens: input={inp} output={out} "
+                f"cost=${cost:.6f}  "
+                f"[running total: input={total_input_tokens} output={total_output_tokens} total=${total_cost_usd:.6f}]"
+            )
+
+            logger.info(
+                f"[Replay] Step {i + 1} AI verification: success={verify['success']} "
+                f"reply='{verify['reply']}' {cost_msg}"
+            )
+
+            if verify["success"]:
+                await self._notify("ai_message", {"messages": [
+                    f"✅ AI confirmed step {i + 1} succeeded",
+                    f"💰 Step cost — {cost_msg}",
+                ]})
+            else:
+                await self._notify("ai_message", {"messages": [
+                    f"❌ AI determined step {i + 1} did not succeed: '{reason}'",
+                    f"   AI reply: {verify['reply']}",
+                    f"💰 Step cost — {cost_msg}",
+                ]})
+                await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
+                return False
+
+        # ── Final cost summary ──
+        total_tokens = total_input_tokens + total_output_tokens
+        summary_msg = (
+            f"📊 Replay verification total cost: "
+            f"input={total_input_tokens} tokens, "
+            f"output={total_output_tokens} tokens, "
+            f"total={total_tokens} tokens, "
+            f"cost=${total_cost_usd:.6f} USD"
+        )
+        logger.info(f"[Replay] {summary_msg}")
+        await self._notify("ai_message", {"messages": [summary_msg]})
 
         return True
 
@@ -292,6 +425,9 @@ class ComputerUseAgent:
         max_retries = max_retries or settings.MAX_RETRIES_PER_STEP
 
         successful_steps: list[dict] = []
+        ai_total_input_tokens = 0
+        ai_total_output_tokens = 0
+        ai_total_cost_usd = 0.0
 
         try:
             # 1. Ready
@@ -303,6 +439,7 @@ class ComputerUseAgent:
 
             if cached_steps:
                 await self._notify("status", {"status": "replaying"})
+                logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
                 replay_ok = await self._replay_steps(cached_steps)
                 if replay_ok:
                     await self._notify("complete", {
@@ -310,6 +447,7 @@ class ComputerUseAgent:
                         "message": "Cached operation steps replayed successfully",
                         "total_steps": len(cached_steps),
                     })
+                    logger.info("[Replay] All steps replayed and verified successfully")
                     return {"success": True, "steps": cached_steps, "message": "Cache replay successful"}
                 else:
                     await self._notify("status", {
@@ -395,12 +533,16 @@ class ComputerUseAgent:
                     inp = getattr(usage, "input_tokens", 0) or 0
                     out = getattr(usage, "output_tokens", 0) or 0
                     total = getattr(usage, "total_tokens", 0) or 0
-                    cost_in = inp * 3.0 / 1_000_000
-                    cost_out = out * 12.0 / 1_000_000
+                    cost_in = inp * settings.AGENT_COST_INPUT_PER_M / 1_000_000
+                    cost_out = out * settings.AGENT_COST_OUTPUT_PER_M / 1_000_000
                     cost_total = cost_in + cost_out
+                    ai_total_input_tokens += inp
+                    ai_total_output_tokens += out
+                    ai_total_cost_usd += cost_total
                     usage_str = (f"  |  tokens: input={inp} (${cost_in:.4f}) "
                                  f"output={out} (${cost_out:.4f}) "
-                                 f"total={total} (${cost_total:.4f})")
+                                 f"total={total} (${cost_total:.4f}) "
+                                 f"[running total: ${ai_total_cost_usd:.4f}]")
                 raw_output_parts.append(f"Status: {resp_status}{usage_str}")
 
                 for idx, item in enumerate(response.output):
@@ -606,6 +748,16 @@ class ComputerUseAgent:
                     return {"success": False, "steps": successful_steps, "message": str(e)}
 
             # 5. Task complete → save memory
+            ai_cost_summary = (
+                f"📊 AI execution total cost: "
+                f"input={ai_total_input_tokens} tokens, "
+                f"output={ai_total_output_tokens} tokens, "
+                f"total={ai_total_input_tokens + ai_total_output_tokens} tokens, "
+                f"cost=${ai_total_cost_usd:.6f} USD"
+            )
+            logger.info(f"[AI] {ai_cost_summary}")
+            await self._notify("ai_message", {"messages": [ai_cost_summary]})
+
             if successful_steps:
                 save_successful_task(
                     task_description=task,
@@ -620,6 +772,7 @@ class ComputerUseAgent:
                     "success": True,
                     "message": "Task execution complete, operation steps saved",
                     "total_steps": len(successful_steps),
+                    "total_cost_usd": ai_total_cost_usd,
                 })
                 return {"success": True, "steps": successful_steps, "message": "Task complete"}
             else:
@@ -627,6 +780,7 @@ class ComputerUseAgent:
                     "success": False,
                     "message": "No valid steps were executed",
                     "total_steps": 0,
+                    "total_cost_usd": ai_total_cost_usd,
                 })
                 return {"success": False, "steps": [], "message": "No steps executed"}
 
