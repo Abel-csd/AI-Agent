@@ -18,6 +18,7 @@ const statusText = $("#statusText");
 const stepCounter = $("#stepCounter");
 const screenshotPlaceholder = $("#screenshotPlaceholder");
 const screenshotImg = $("#screenshotImg");
+const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
@@ -260,6 +261,61 @@ function resetUI() {
     screenshotImg.style.display = "none";
 }
 
+function initLogResizer() {
+    const logSection = document.querySelector(".log-section");
+    const mainContent = document.querySelector(".main-content");
+    if (!logResizeHandle || !logSection || !mainContent) return;
+
+    const MIN_HEIGHT = 140;
+    const DEFAULT_HEIGHT = 220;
+    const savedHeight = parseInt(localStorage.getItem("logSectionHeight") || "", 10);
+    const initialHeight = Number.isFinite(savedHeight) ? savedHeight : DEFAULT_HEIGHT;
+    logSection.style.height = `${initialHeight}px`;
+
+    let dragging = false;
+
+    const applyHeight = (nextHeight) => {
+        const maxHeight = Math.max(MIN_HEIGHT + 20, Math.floor(mainContent.clientHeight * 0.8));
+        const clamped = Math.max(MIN_HEIGHT, Math.min(nextHeight, maxHeight));
+        logSection.style.height = `${clamped}px`;
+        localStorage.setItem("logSectionHeight", String(clamped));
+    };
+
+    const onPointerMove = (event) => {
+        if (!dragging) return;
+        const mainRect = mainContent.getBoundingClientRect();
+        const nextHeight = mainRect.bottom - event.clientY;
+        applyHeight(nextHeight);
+    };
+
+    const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        logResizeHandle.classList.remove("is-dragging");
+        document.body.style.userSelect = "";
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", stopDrag);
+        window.removeEventListener("pointercancel", stopDrag);
+    };
+
+    logResizeHandle.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        dragging = true;
+        logResizeHandle.classList.add("is-dragging");
+        document.body.style.userSelect = "none";
+        window.addEventListener("pointermove", onPointerMove);
+        window.addEventListener("pointerup", stopDrag);
+        window.addEventListener("pointercancel", stopDrag);
+    });
+
+    window.addEventListener("resize", () => {
+        const current = parseInt(logSection.style.height || "0", 10);
+        if (current > 0) {
+            applyHeight(current);
+        }
+    });
+}
+
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
     const task = taskInput.value.trim();
@@ -363,6 +419,7 @@ function formatDate(isoStr) {
 document.addEventListener("DOMContentLoaded", () => {
     connectWebSocket();
     loadSavedTasks();
+    initLogResizer();
 
     // Ctrl+Enter shortcut
     taskInput.addEventListener("keydown", (e) => {

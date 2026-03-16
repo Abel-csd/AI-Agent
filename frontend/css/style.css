@@ -352,9 +352,39 @@ textarea:focus {
 .log-section {
     height: 200px;
     min-height: 150px;
+    max-height: 65vh;
     border-top: 1px solid var(--border-color);
     display: flex;
     flex-direction: column;
+}
+
+.log-resize-handle {
+    height: 10px;
+    cursor: row-resize;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    position: relative;
+    user-select: none;
+}
+
+.log-resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 36px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--text-muted);
+    opacity: 0.8;
+}
+
+.log-resize-handle:hover::after,
+.log-resize-handle.is-dragging::after {
+    background: var(--accent-blue);
+    opacity: 1;
 }
 
 .log-section .section-header {
@@ -534,5 +564,9 @@ textarea:focus {
 
     .steps-panel {
         max-height: 30vh;
+    }
+
+    .log-resize-handle {
+        height: 12px;
     }
 }
