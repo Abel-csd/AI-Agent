@@ -34,6 +34,9 @@ class Settings:
     # computer-use environment type: windows / mac / ubuntu / browser
     ENVIRONMENT: str = os.getenv("ENVIRONMENT", "windows")
 
+    # Primary monitor index for mss (1-based, default 1)
+    PRIMARY_MONITOR_INDEX: int = int(os.getenv("PRIMARY_MONITOR_INDEX", "1"))
+
     # ────────── Agent ──────────
     MAX_ITERATIONS: int = int(os.getenv("MAX_ITERATIONS", "30"))  # Max iterations per task
     MAX_RETRIES_PER_STEP: int = int(os.getenv("MAX_RETRIES_PER_STEP", "3"))  # Max retries per step

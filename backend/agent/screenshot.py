@@ -12,14 +12,17 @@ from typing import Optional
 
 import mss
 from PIL import Image
+from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
 
 def get_primary_monitor_info() -> dict:
-    """Return the position and actual resolution of the primary monitor."""
+    """Return the position and actual resolution of the selected monitor (default: PRIMARY_MONITOR_INDEX)."""
     with mss.mss() as sct:
-        monitor = sct.monitors[1]  # index 1 = primary monitor
+        # Print all monitor info at startup for debugging
+        idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
+        monitor = sct.monitors[idx]
         return {
             "left": monitor["left"],
             "top": monitor["top"],
@@ -35,7 +38,8 @@ def take_screenshot_sync(display_width: int, display_height: int) -> Optional[st
     """
     try:
         with mss.mss() as sct:
-            monitor = sct.monitors[1]
+            idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
+            monitor = sct.monitors[idx]  # 1-based index for primary monitor
             raw = sct.grab(monitor)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             img = img.resize((display_width, display_height), Image.LANCZOS)
