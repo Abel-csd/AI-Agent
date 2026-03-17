@@ -109,6 +109,9 @@ class ComputerUseAgent:
         max_retries = max_retries or settings.MAX_RETRIES_PER_STEP
 
         successful_steps: list[dict] = []
+        iteration_offset: int = 0          # number of steps already done via replay
+        _resume_from_failed_at: Optional[int] = None   # 0-based index of step where replay failed
+        _resume_screenshot_b64: Optional[str] = None   # screen state at replay failure
         ai_total_input_tokens = 0
         ai_total_output_tokens = 0
         ai_total_cost_usd = 0.0
@@ -124,8 +127,8 @@ class ComputerUseAgent:
             if cached_steps:
                 await self._notify("status", {"status": "replaying"})
                 logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
-                replay_ok = await self.replay.replay_steps(cached_steps)
-                if replay_ok:
+                replay_result = await self.replay.replay_steps(cached_steps)
+                if replay_result["ok"]:
                     await self._notify("complete", {
                         "success": True,
                         "message": "Cached operation steps replayed successfully",
@@ -134,22 +137,51 @@ class ComputerUseAgent:
                     logger.info("[Replay] All steps replayed and verified successfully")
                     return {"success": True, "steps": cached_steps, "message": "Cache replay successful"}
                 else:
+                    _resume_from_failed_at = replay_result["failed_at"]
+                    _resume_screenshot_b64 = replay_result["screenshot_b64"]
+                    completed_replay_steps = replay_result["completed_steps"]
+                    successful_steps = list(completed_replay_steps)
+                    iteration_offset = len(successful_steps)
                     await self._notify("status", {
                         "status": "replay_failed_fallback",
-                        "message": "Cache replay failed, re-executing task",
+                        "message": (
+                            f"Cache replay failed at step {(_resume_from_failed_at or 0) + 1}, "
+                            f"resuming with AI from that step "
+                            f"({iteration_offset} step(s) already completed via replay)"
+                        ),
                     })
 
             # 3. AI-driven execution
             await self._notify("status", {"status": "planning"})
 
-            # Initial screenshot
-            screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+            # Use the screenshot captured at replay failure to avoid screen state drift;
+            # otherwise take a fresh screenshot.
+            if _resume_screenshot_b64:
+                screenshot_b64 = _resume_screenshot_b64
+            else:
+                screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
             await self._notify("screenshot", {"screenshot": screenshot_b64, "phase": "initial"})
+
+            # Build task context — include resume hint when picking up after a replay failure
+            if iteration_offset > 0 and _resume_from_failed_at is not None:
+                task_context = (
+                    f"{task}\n\n"
+                    f"[Resume Context] Steps 1 to {iteration_offset} were already executed "
+                    f"successfully via cached replay. Step {_resume_from_failed_at + 1} then failed. "
+                    f"The attached screenshot shows the screen state at that point of failure. "
+                    f"Please analyse the screen and continue the task from step {_resume_from_failed_at + 1}. "
+                    f"Do NOT re-execute steps 1 to {iteration_offset}."
+                )
+            else:
+                task_context = task
 
             # First model request
             await self._notify("ai_message", {"messages": [
                 f"🔗 Connecting to Azure OpenAI ({settings.AZURE_OPENAI_ENDPOINT})",
                 f"🤖 Model: {settings.AZURE_OPENAI_MODEL}  |  Screen: {settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}  |  Env: {settings.ENVIRONMENT}",
+                *([
+                    f"⏭️ Resuming from step {_resume_from_failed_at + 1} ({iteration_offset} step(s) already done via replay)",
+                ] if iteration_offset > 0 else []),
                 "📤 Sending initial screenshot + task description, waiting for AI analysis...",
             ]})
             response = await self.client.responses.create(
@@ -164,7 +196,7 @@ class ComputerUseAgent:
                 input=[{
                     "role": "user",
                     "content": [
-                        {"type": "input_text", "text": task},
+                        {"type": "input_text", "text": task_context},
                         {
                             "type": "input_image",
                             "image_url": f"data:image/png;base64,{screenshot_b64}",
@@ -204,6 +236,8 @@ class ComputerUseAgent:
                 if not hasattr(response, "output") or not response.output:
                     break
 
+                # Offset step numbers so they continue from where replay left off
+                step_index = iteration_offset + iteration + 1
                 response_id = getattr(response, "id", "unknown")
 
                 # ── Full output raw dump ──
@@ -297,7 +331,46 @@ class ComputerUseAgent:
                     if hasattr(it, "type") and it.type == "computer_call"
                 ]
                 if not computer_calls:
-                    # Model considers the task complete
+                    # Check whether the model output contains text (likely asking for confirmation)
+                    text_outputs = [
+                        getattr(it, "text", "") or ""
+                        for it in response.output
+                        if getattr(it, "type", "") == "text"
+                    ]
+                    combined_text = " ".join(t.strip() for t in text_outputs if t.strip())
+
+                    # Heuristic: if output ends with "?" or contains confirmation phrases, auto-reply
+                    confirmation_phrases = ("?", "should i", "shall i", "do you want", "would you like", "proceed")
+                    is_asking = combined_text and any(p in combined_text.lower() for p in confirmation_phrases)
+
+                    if is_asking and iteration < max_iterations - 1:
+                        await self._notify("ai_message", {"messages": [
+                            f"🔄 AI asked for confirmation, auto-replying to proceed: '{combined_text[:120]}'",
+                        ]})
+                        try:
+                            response = await self.client.responses.create(
+                                model=settings.AZURE_OPENAI_MODEL,
+                                previous_response_id=response_id,
+                                tools=[{
+                                    "type": "computer_use_preview",
+                                    "display_width": settings.DISPLAY_WIDTH,
+                                    "display_height": settings.DISPLAY_HEIGHT,
+                                    "environment": settings.ENVIRONMENT,
+                                }],
+                                input=[{
+                                    "role": "user",
+                                    "content": "Yes, please proceed autonomously. Do not ask for confirmation again.",
+                                }],
+                                truncation="auto",
+                                reasoning={"generate_summary": "concise"},
+                            )
+                        except Exception as e:
+                            logger.error(f"Auto-reply API call failed: {e}")
+                            await self._notify("error", {"message": f"Auto-reply failed: {str(e)}"})
+                            break
+                        continue  # re-enter the loop with the new response
+
+                    # No computer_call and not asking — model considers the task complete
                     await self._notify("status", {"status": "ai_done", "message": "AI considers task complete"})
                     break
 
@@ -341,12 +414,12 @@ class ComputerUseAgent:
 
                     # Wait for UI response then take screenshot
                     if action.type != "wait":
-                        await asyncio.sleep(0.5)
+                        await asyncio.sleep(1.0)
 
                     screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
 
                     await self._notify("step", {
-                        "step_index": iteration + 1,
+                        "step_index": step_index,
                         "action_type": action_result["action_type"],
                         "action_detail": action_result["detail"],
                         "success": action_result["success"],
@@ -368,14 +441,14 @@ class ComputerUseAgent:
                     else:
                         await self._notify("status", {
                             "status": "retrying",
-                            "step_index": iteration + 1,
+                            "step_index": step_index,
                             "retry": retry + 1,
                         })
 
                 # Record successful steps
                 if action_result and action_result["success"]:
                     successful_steps.append({
-                        "step_index": iteration + 1,
+                        "step_index": step_index,
                         "action_type": action_result["action_type"],
                         "action_detail": action_result["detail"],
                         "action_raw": action_to_dict(action),

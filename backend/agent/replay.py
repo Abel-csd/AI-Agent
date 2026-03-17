@@ -138,19 +138,29 @@ class ReplayEngine:
 
     # ──────────── Step replay loop ────────────
 
-    async def replay_steps(self, steps: list[dict]) -> bool:
+    async def replay_steps(self, steps: list[dict]) -> dict:
         """
         Execute each cached step via the executor, then verify it with AI.
-        Returns ``True`` if all steps succeed, ``False`` on first failure or cancellation.
+
+        Returns
+        -------
+        dict  {
+            "ok": bool,
+            "failed_at": int | None,        # 0-based index of first failed step; None on full success
+            "completed_steps": list[dict],  # steps that were executed and verified successfully
+            "screenshot_b64": str | None,   # screenshot taken at point of failure (or last on success)
+        }
         """
         total_input_tokens = 0
         total_output_tokens = 0
         total_cost_usd = 0.0
+        completed_steps: list[dict] = []
+        last_screenshot_b64: Optional[str] = None
 
         for i, step in enumerate(steps):
             if self._is_cancelled():
                 await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
-                return False
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64}
 
             raw = step.get("action_raw", {})
             if not raw:
@@ -159,8 +169,9 @@ class ReplayEngine:
             action = SimpleNamespace(**raw)
             result = await self.executor.execute(action)
 
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(1.0)
             screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+            last_screenshot_b64 = screenshot_b64
 
             reason = step.get("reason", "") or result["detail"]
 
@@ -183,7 +194,7 @@ class ReplayEngine:
             if not result["success"]:
                 await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
                 logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
-                return False
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64}
 
             await self._notify("ai_message", {"messages": [
                 f"🔍 Verifying step {i + 1}/{len(steps)} with AI: '{reason}'",
@@ -210,6 +221,7 @@ class ReplayEngine:
             )
 
             if verify["success"]:
+                completed_steps.append(step)
                 await self._notify("ai_message", {"messages": [
                     f"✅ AI confirmed step {i + 1} succeeded",
                     f"💰 Step cost — {cost_msg}",
@@ -221,7 +233,7 @@ class ReplayEngine:
                     f"💰 Step cost — {cost_msg}",
                 ]})
                 await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
-                return False
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64}
 
         total_tokens = total_input_tokens + total_output_tokens
         summary_msg = (
@@ -234,4 +246,4 @@ class ReplayEngine:
         logger.info(f"[Replay] {summary_msg}")
         await self._notify("ai_message", {"messages": [summary_msg]})
 
-        return True
+        return {"ok": True, "failed_at": None, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64}
