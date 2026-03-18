@@ -17,7 +17,7 @@ from backend.config import settings
 from backend.agent.action_library import ActionExecutor
 from backend.agent.task_memory import find_matching_task, save_successful_task
 from backend.agent.client import create_openai_client
-from backend.agent.prompt import SYSTEM_INSTRUCTIONS
+from backend.agent.prompt import SYSTEM_INSTRUCTIONS, TESTCASE_ANALYSIS_PROMPT
 from backend.agent.screenshot import get_primary_monitor_info, take_screenshot
 from backend.agent.helpers import action_to_dict, describe_action
 from backend.agent.replay import ReplayEngine
@@ -89,6 +89,71 @@ class ComputerUseAgent:
         except Exception:
             pass
 
+    # ──────────── Test-case analysis ────────────
+
+    async def _analyze_test_case(self, task: str) -> dict:
+        """
+        Make a lightweight, text-only API call to analyse and optimise the user's
+        test case before execution.
+
+        Returns
+        -------
+        dict  {"optimized_task": str, "input_tokens": int, "output_tokens": int, "cost_usd": float}
+              If the API call fails or the marker is not found, returns the original task unchanged.
+        """
+        result = {
+            "optimized_task": task,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cost_usd": 0.0,
+        }
+        try:
+            response = await self.client.responses.create(
+                model=settings.VISION_MODEL,
+                input=[
+                    {"role": "system", "content": TESTCASE_ANALYSIS_PROMPT},
+                    {"role": "user",   "content": task},
+                ],
+                truncation="auto",
+            )
+            # Token usage
+            usage = getattr(response, "usage", None)
+            if usage:
+                inp = getattr(usage, "input_tokens", 0) or 0
+                out = getattr(usage, "output_tokens", 0) or 0
+                result["input_tokens"] = inp
+                result["output_tokens"] = out
+                result["cost_usd"] = (
+                    inp * settings.VISION_COST_INPUT_PER_M / 1_000_000
+                    + out * settings.VISION_COST_OUTPUT_PER_M / 1_000_000
+                )
+            # Extract text between markers
+            raw_text = ""
+            for item in getattr(response, "output", []):
+                if getattr(item, "type", "") == "text":
+                    raw_text = getattr(item, "text", "")
+                    break
+                if hasattr(item, "content"):
+                    for c in item.content:
+                        t = getattr(c, "text", "")
+                        if t:
+                            raw_text = t
+                            break
+                if raw_text:
+                    break
+
+            START_MARKER = "---OPTIMIZED TEST CASE---"
+            END_MARKER   = "---END---"
+            start_idx = raw_text.find(START_MARKER)
+            end_idx   = raw_text.find(END_MARKER)
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                optimized = raw_text[start_idx + len(START_MARKER):end_idx].strip()
+                if optimized:
+                    result["optimized_task"] = optimized
+        except Exception as e:
+            logger.error(f"Test-case analysis failed, using original task: {e}")
+        return result
+
     # ──────────── Main execution entry ────────────
 
     async def run_task(
@@ -120,7 +185,9 @@ class ComputerUseAgent:
             # 1. Ready
             await self._notify("status", {"status": "initializing"})
 
-            # 2. Check cache
+            # 2. Check cache with the original (raw) user input — before any optimisation.
+            #    This ensures the same user input always hits the cache regardless of how
+            #    the AI may rephrase it on different runs.
             await self._notify("status", {"status": "checking_cache"})
             cached_steps = await self.replay.try_replay_cached(task)
 
@@ -151,7 +218,35 @@ class ComputerUseAgent:
                         ),
                     })
 
-            # 3. AI-driven execution
+            # 3. Analyse & optimise the test case (only when no cache hit)
+            await self._notify("status", {"status": "analyzing_testcase", "message": "Analysing and optimising test case..."})
+            await self._notify("ai_message", {"messages": ["🔍 Sending test case to AI for analysis and optimisation..."]})
+            analysis = await self._analyze_test_case(task)
+            optimized_task = analysis["optimized_task"]
+
+            cost_msg = (
+                f"tokens: input={analysis['input_tokens']} output={analysis['output_tokens']} "
+                f"cost=${analysis['cost_usd']:.6f}"
+            )
+            if optimized_task != task:
+                await self._notify("testcase_optimized", {
+                    "original": task,
+                    "optimized": optimized_task,
+                })
+                await self._notify("ai_message", {"messages": [
+                    "✅ Test case optimised. Optimised version will be used for execution.",
+                    f"💰 Analysis cost — {cost_msg}",
+                    f"📋 Optimised test case:\n{optimized_task}",
+                ]})
+                logger.info(f"[Analysis] Test case optimised. {cost_msg}")
+            else:
+                await self._notify("ai_message", {"messages": [
+                    "ℹ️ Test case analysis complete — no changes needed, using original.",
+                    f"💰 Analysis cost — {cost_msg}",
+                ]})
+                logger.info(f"[Analysis] No changes. {cost_msg}")
+
+            # 4. AI-driven execution
             await self._notify("status", {"status": "planning"})
 
             # Use the screenshot captured at replay failure to avoid screen state drift;
@@ -165,7 +260,7 @@ class ComputerUseAgent:
             # Build task context — include resume hint when picking up after a replay failure
             if iteration_offset > 0 and _resume_from_failed_at is not None:
                 task_context = (
-                    f"{task}\n\n"
+                    f"{optimized_task}\n\n"
                     f"[Resume Context] Steps 1 to {iteration_offset} were already executed "
                     f"successfully via cached replay. Step {_resume_from_failed_at + 1} then failed. "
                     f"The attached screenshot shows the screen state at that point of failure. "
@@ -173,7 +268,7 @@ class ComputerUseAgent:
                     f"Do NOT re-execute steps 1 to {iteration_offset}."
                 )
             else:
-                task_context = task
+                task_context = optimized_task
 
             # First model request
             await self._notify("ai_message", {"messages": [
@@ -331,12 +426,23 @@ class ComputerUseAgent:
                     if hasattr(it, "type") and it.type == "computer_call"
                 ]
                 if not computer_calls:
-                    # Check whether the model output contains text (likely asking for confirmation)
-                    text_outputs = [
-                        getattr(it, "text", "") or ""
-                        for it in response.output
-                        if getattr(it, "type", "") == "text"
-                    ]
+                    # Collect all visible text from the response output —
+                    # covers both type=="text" items and type=="message" items
+                    # whose text lives inside a content array.
+                    text_outputs = []
+                    for it in response.output:
+                        it_type = getattr(it, "type", "")
+                        if it_type == "text":
+                            t = getattr(it, "text", "") or ""
+                            if t:
+                                text_outputs.append(t)
+                        elif hasattr(it, "content") and it.content:
+                            for c in it.content:
+                                c_type = getattr(c, "type", "")
+                                if c_type in ("output_text", "text") or hasattr(c, "text"):
+                                    t = getattr(c, "text", "") or ""
+                                    if t:
+                                        text_outputs.append(t)
                     combined_text = " ".join(t.strip() for t in text_outputs if t.strip())
 
                     # Heuristic: if output ends with "?" or contains confirmation phrases, auto-reply
@@ -517,8 +623,9 @@ class ComputerUseAgent:
 
             if successful_steps:
                 save_successful_task(
-                    task_description=task,
+                    task_description=optimized_task,
                     steps=successful_steps,
+                    original_task=task,
                     metadata={
                         "display_width": settings.DISPLAY_WIDTH,
                         "display_height": settings.DISPLAY_HEIGHT,

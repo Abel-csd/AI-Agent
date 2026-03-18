@@ -99,6 +99,14 @@ function handleServerMessage(msg) {
             addLog(`   Steps: ${data.step_count}`, "info");
             break;
 
+        case "testcase_optimized":
+            addLog("─".repeat(60), "info");
+            addLog("✏️  Test case optimised by AI:", "success");
+            addLog("📋 Optimised version:", "ai");
+            data.optimized.split("\n").forEach((line) => addLog(`   ${line}`, "ai"));
+            addLog("─".repeat(60), "info");
+            break;
+
         case "complete":
             handleComplete(data);
             break;
@@ -125,7 +133,8 @@ function handleServerMessage(msg) {
 
 function handleStatusUpdate(data) {
     const statusMap = {
-        initializing: "Initializing...",
+        initializing: "Initialising...",
+        analyzing_testcase: "Analysing and optimising test case...",
         launching_browser: "Launching browser...",
         checking_cache: "Checking cache...",
         planning: "AI is planning actions...",

@@ -56,6 +56,8 @@ def _task_hash(task_description: str) -> str:
 def find_matching_task(user_input: str) -> Optional[dict]:
     """
     Search the memory store for a task matching the user input.
+    Compares against both `task_description` (optimized) and `original_task` (raw user input)
+    and uses the highest similarity score.
 
     Returns
     -------
@@ -68,6 +70,10 @@ def find_matching_task(user_input: str) -> Optional[dict]:
 
     for record in memory:
         score = _compute_similarity(user_input, record["task_description"])
+        # Also compare against original_task if present
+        original = record.get("original_task", "")
+        if original:
+            score = max(score, _compute_similarity(user_input, original))
         if score > best_score:
             best_score = score
             best_match = record
@@ -79,25 +85,25 @@ def find_matching_task(user_input: str) -> Optional[dict]:
     return None
 
 
-def save_successful_task(task_description: str, steps: list[dict], metadata: Optional[dict] = None):
+def save_successful_task(
+    task_description: str,
+    steps: list[dict],
+    metadata: Optional[dict] = None,
+    original_task: Optional[str] = None,
+):
     """
     Save a successful task execution record.
 
     Parameters
     ----------
     task_description : str
-        The user's original task description
+        The optimised task description (used as the primary search key)
     steps : list[dict]
-        List of successfully executed steps, each containing:
-        {
-            "step_index": int,
-            "action_type": str,
-            "action_detail": str,
-            "action_raw": dict,   (raw action data for replay)
-            "reason": str,        (why this action is taken, from AI reasoning summary)
-        }
+        List of successfully executed steps
     metadata : dict, optional
         Additional info such as environment, display_width, etc.
+    original_task : str, optional
+        The raw user input before optimisation (stored as a secondary search key)
     """
     memory = _load_memory()
     task_id = _task_hash(task_description)
@@ -112,6 +118,7 @@ def save_successful_task(task_description: str, steps: list[dict], metadata: Opt
     record = {
         "task_id": task_id,
         "task_description": task_description.strip(),
+        "original_task": (original_task or "").strip(),
         "steps": steps,
         "metadata": metadata or {},
         "created_at": datetime.utcnow().isoformat(),
