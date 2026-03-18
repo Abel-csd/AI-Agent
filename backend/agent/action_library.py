@@ -221,18 +221,40 @@ class ActionExecutor:
         return f"Double-click ({action.x}, {action.y})→screen({x}, {y})"
 
     def _handle_drag(self, action) -> str:
-        sx = getattr(action, "start_x", 0)
-        sy = getattr(action, "start_y", 0)
-        ex = getattr(action, "end_x", 0)
-        ey = getattr(action, "end_y", 0)
-        sx_s, sy_s = self._to_screen_coords(sx, sy)
-        ex_s, ey_s = self._to_screen_coords(ex, ey)
+        # computer-use-preview returns drag as a `path` array of {x, y} points.
+        # Fall back to start_x/y + end_x/y for legacy / replayed steps.
+        path = getattr(action, "path", None)
+        if path and len(path) >= 2:
+            def _pt(p):
+                return (p["x"], p["y"]) if isinstance(p, dict) else (p.x, p.y)
+            points = [_pt(p) for p in path]
+        else:
+            sx = getattr(action, "start_x", None)
+            sy = getattr(action, "start_y", None)
+            ex = getattr(action, "end_x", None)
+            ey = getattr(action, "end_y", None)
+            if any(v is None for v in (sx, sy, ex, ey)):
+                raise ValueError(
+                    f"Drag action missing coordinates: path={path}, "
+                    f"start=({sx},{sy}), end=({ex},{ey})"
+                )
+            points = [(sx, sy), (ex, ey)]
 
-        pyautogui.moveTo(sx_s, sy_s, duration=0.2)
+        # Convert all points to screen coordinates
+        screen_points = [self._to_screen_coords(x, y) for x, y in points]
+
+        # Execute drag along the path
+        pyautogui.moveTo(*screen_points[0], duration=0.2)
         pyautogui.mouseDown()
-        pyautogui.moveTo(ex_s, ey_s, duration=0.5)
+        for pt in screen_points[1:]:
+            pyautogui.moveTo(*pt, duration=0.3)
         pyautogui.mouseUp()
-        return f"Drag ({sx},{sy})→({ex},{ey}) screen({sx_s},{sy_s})→({ex_s},{ey_s})"
+
+        sx_m, sy_m = points[0]
+        ex_m, ey_m = points[-1]
+        sx_s, sy_s = screen_points[0]
+        ex_s, ey_s = screen_points[-1]
+        return f"Drag ({sx_m},{sy_m})→({ex_m},{ey_m}) screen({sx_s},{sy_s})→({ex_s},{ey_s})"
 
     def _handle_keypress(self, action) -> str:
         keys = getattr(action, "keys", [])
