@@ -15,6 +15,13 @@ def action_to_dict(action) -> dict:
         val = getattr(action, attr, None)
         if val is not None:
             result[attr] = val
+    # path array used by drag actions (computer-use-preview native format)
+    path = getattr(action, "path", None)
+    if path is not None:
+        result["path"] = [
+            {"x": p["x"], "y": p["y"]} if isinstance(p, dict) else {"x": p.x, "y": p.y}
+            for p in path
+        ]
     return result
 
 
@@ -38,9 +45,23 @@ def describe_action(action) -> str:
         sy = getattr(action, "scroll_y", 0)
         return f"Scroll ({getattr(action, 'x', '?')}, {getattr(action, 'y', '?')}) dx={sx} dy={sy}"
     elif t == "drag":
+        path = getattr(action, "path", None)
+        if path and len(path) >= 2:
+            def _pt(p):
+                return (p["x"], p["y"]) if isinstance(p, dict) else (p.x, p.y)
+            sx, sy = _pt(path[0])
+            ex, ey = _pt(path[-1])
+            mid = f" → … ({len(path)-2} mid-points)" if len(path) > 2 else ""
+            return f"Drag ({sx}, {sy}) → ({ex}, {ey}){mid}"
+        # Legacy fallback for start_x/y + end_x/y
+        sx = getattr(action, "start_x", None)
+        sy = getattr(action, "start_y", None)
+        ex = getattr(action, "end_x", None)
+        ey = getattr(action, "end_y", None)
         return (
-            f"Drag ({getattr(action, 'start_x', '?')}, {getattr(action, 'start_y', '?')}) → "
-            f"({getattr(action, 'end_x', '?')}, {getattr(action, 'end_y', '?')})"
+            f"Drag ({sx}, {sy}) → ({ex}, {ey})"
+            if all(v is not None for v in (sx, sy, ex, ey))
+            else "Drag (coordinates unavailable)"
         )
     elif t == "move":
         return f"Move mouse to ({getattr(action, 'x', '?')}, {getattr(action, 'y', '?')})"
