@@ -7,6 +7,13 @@ let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
 
+// Backend endpoint configuration
+// 默认连接到与前端相同主机、端口 8000 的后端；
+// 如需单独部署前端，可在 index.html 中通过 window.BACKEND_HOST / window.BACKEND_PORT 覆盖。
+const BACKEND_HOST = window.BACKEND_HOST || window.location.hostname;
+const BACKEND_PORT = window.BACKEND_PORT || 8000;
+const BACKEND_HTTP_BASE = `${window.location.protocol}//${BACKEND_HOST}:${BACKEND_PORT}`;
+
 // ════════════════════════ DOM Elements ════════════════════════
 const $ = (sel) => document.querySelector(sel);
 const taskInput = $("#taskInput");
@@ -25,8 +32,8 @@ const savedTasksList = $("#savedTasksList");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${location.host}/ws`;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${protocol}//${BACKEND_HOST}:${BACKEND_PORT}/ws`;
 
     ws = new WebSocket(url);
 
@@ -391,7 +398,7 @@ function loadSavedTasks() {
         ws.send(JSON.stringify({ action: "get_tasks" }));
     } else {
         // Load via HTTP
-        fetch("/api/tasks")
+        fetch(`${BACKEND_HTTP_BASE}/api/tasks`)
             .then((res) => res.json())
             .then((data) => renderSavedTasks(data.tasks))
             .catch((err) => console.error("Failed to load tasks:", err));
