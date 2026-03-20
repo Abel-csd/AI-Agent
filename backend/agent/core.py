@@ -177,6 +177,8 @@ class ComputerUseAgent:
         iteration_offset: int = 0          # number of steps already done via replay
         _resume_from_failed_at: Optional[int] = None   # 0-based index of step where replay failed
         _resume_screenshot_b64: Optional[str] = None   # screen state at replay failure
+        _last_verbal_output: Optional[dict] = None     # last text-only AI output (for final verify step)
+        _just_auto_replied: bool = False               # True when previous iteration ended with an auto-reply
         ai_total_input_tokens = 0
         ai_total_output_tokens = 0
         ai_total_cost_usd = 0.0
@@ -445,6 +447,14 @@ class ComputerUseAgent:
                                         text_outputs.append(t)
                     combined_text = " ".join(t.strip() for t in text_outputs if t.strip())
 
+                    # Save as verify candidate unless this response is a follow-up to our
+                    # own injected "proceed" message (which is never meaningful task output).
+                    if not _just_auto_replied and (combined_text or reasoning_messages):
+                        _last_verbal_output = {
+                            "text": combined_text,
+                            "reasoning": reasoning_messages,
+                        }
+
                     # Heuristic: if output ends with "?" or contains confirmation phrases, auto-reply
                     confirmation_phrases = ("?", "should i", "shall i", "do you want", "would you like", "proceed")
                     is_asking = combined_text and any(p in combined_text.lower() for p in confirmation_phrases)
@@ -474,9 +484,17 @@ class ComputerUseAgent:
                             logger.error(f"Auto-reply API call failed: {e}")
                             await self._notify("error", {"message": f"Auto-reply failed: {str(e)}"})
                             break
+                        _just_auto_replied = True
                         continue  # re-enter the loop with the new response
 
-                    # No computer_call and not asking — model considers the task complete
+                    _just_auto_replied = False
+                    # No computer_call and not asking — model considers the task complete.
+                    # Fallback: if nothing was saved yet (e.g. sole text response), capture now.
+                    if _last_verbal_output is None and (combined_text or reasoning_messages):
+                        _last_verbal_output = {
+                            "text": combined_text,
+                            "reasoning": reasoning_messages,
+                        }
                     await self._notify("status", {"status": "ai_done", "message": "AI considers task complete"})
                     break
 
@@ -621,11 +639,24 @@ class ComputerUseAgent:
             logger.info(f"[AI] {ai_cost_summary}")
             await self._notify("ai_message", {"messages": [ai_cost_summary]})
 
+            # Append the AI's final verbal output as a non-replayable verification step
+            if _last_verbal_output and successful_steps:
+                verify_text = _last_verbal_output["text"] or " | ".join(_last_verbal_output["reasoning"])
+                verify_reason = " | ".join(_last_verbal_output["reasoning"]) if _last_verbal_output["reasoning"] else ""
+                if verify_text:
+                    successful_steps.append({
+                        "step_index": iteration_offset + len(successful_steps) + 1,
+                        "action_type": "verify",
+                        "action_detail": verify_text[:500],
+                        "action_raw": {},  # empty → replay engine skips this step
+                        "reason": verify_reason,
+                    })
+
             if successful_steps:
                 save_successful_task(
-                    task_description=optimized_task,
+                    task_description=task,
                     steps=successful_steps,
-                    original_task=task,
+                    optimized_task=optimized_task,
                     metadata={
                         "display_width": settings.DISPLAY_WIDTH,
                         "display_height": settings.DISPLAY_HEIGHT,

@@ -70,23 +70,39 @@ class ReplayEngine:
 
     # ──────────── AI step verification ────────────
 
-    async def verify_step_with_ai(self, screenshot_b64: str, reason: str) -> dict:
+    async def verify_step_with_ai(self, screenshot_b64: str, action_detail: str, reason: str = "") -> dict:
         """
         Lightweight, context-free AI call to verify whether a replayed step succeeded
         based on the post-execution screenshot.
 
-        Each call starts a fresh conversation (no previous_response_id, no tools,
-        no system instructions) to minimise token cost.
+        Parameters
+        ----------
+        screenshot_b64  : base64-encoded PNG of the screen taken after the action
+        action_detail   : concrete description of what was executed
+                          (e.g. "Click (960, 540) [left button]")
+        reason          : optional intent / context from the original AI reasoning
+                          (e.g. "Click the OK button to confirm the dialog")
 
         Returns
         -------
         dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
         """
+        intent_line = f"\n- Purpose of this step: {reason}" if reason else ""
         prompt = (
-            f"The following action was just performed on the computer: '{reason}'. "
-            "Based on the current screenshot, did this action complete successfully? "
-            "Reply with exactly 'YES' if it succeeded or 'NO' if it failed, "
-            "followed by a brief one-sentence explanation."
+            f"A single UI action was just performed:\n"
+            f"- Action type: {action_detail}{intent_line}\n\n"
+            "Your job is to verify ONLY whether THIS specific action completed successfully.\n"
+            "Do NOT evaluate whether the overall task or any future steps are done.\n\n"
+            "Focus on the immediate, observable result of this action:\n"
+            "  • keypress WIN / Ctrl / Alt etc. → did the expected system UI respond "
+            "(e.g. Start menu opened, shortcut triggered)?\n"
+            "  • keypress ENTER / letter / number → was it accepted by the focused element?\n"
+            "  • click → did the target element react (highlight, menu open, dialog appear, state change)?\n"
+            "  • type → is the typed text now visible in the focused field?\n"
+            "  • drag → did the element or view change position?\n"
+            "  • scroll → did the content shift in the scrolled direction?\n\n"
+            "Reply with exactly 'YES' if this single action succeeded, or 'NO' if it clearly failed, "
+            "followed by one sentence describing only what you see as the immediate result."
         )
         result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
         try:
@@ -163,7 +179,26 @@ class ReplayEngine:
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64}
 
             raw = step.get("action_raw", {})
-            if not raw:
+            action_type = step.get("action_type", "")
+
+            # verify steps have no action_raw — display the stored verdict and move on
+            if not raw or action_type == "verify":
+                verdict = step.get("action_detail", "")
+                if verdict:
+                    await self._notify("step", {
+                        "step_index": i + 1,
+                        "total_steps": len(steps),
+                        "action_type": "verify",
+                        "action_detail": verdict,
+                        "success": True,
+                        "screenshot": last_screenshot_b64,
+                        "is_replay": True,
+                        "reason": step.get("reason", ""),
+                    })
+                    await self._notify("ai_message", {"messages": [
+                        f"📋 Step {i + 1} (verify): {verdict}",
+                    ]})
+                completed_steps.append(step)
                 continue
 
             action = SimpleNamespace(**raw)
@@ -196,11 +231,24 @@ class ReplayEngine:
                 logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64}
 
+            # wait actions have no visible UI change to verify — skip AI verification.
+            if result["action_type"] == "wait":
+                await self._notify("ai_message", {"messages": [
+                    f"⏭️ Step {i + 1} is a wait action, skipping AI verification.",
+                ]})
+                logger.info(f"[Replay] Step {i + 1} is wait, skipping AI verification")
+                completed_steps.append(step)
+                continue
+
             await self._notify("ai_message", {"messages": [
-                f"🔍 Verifying step {i + 1}/{len(steps)} with AI: '{reason}'",
+                f"🔍 Verifying step {i + 1}/{len(steps)}: [{result['action_type']}] {result['detail']}",
             ]})
 
-            verify = await self.verify_step_with_ai(screenshot_b64, reason)
+            verify = await self.verify_step_with_ai(
+                screenshot_b64,
+                action_detail=result["detail"],
+                reason=step.get("reason", ""),
+            )
 
             inp = verify["input_tokens"]
             out = verify["output_tokens"]
@@ -223,12 +271,13 @@ class ReplayEngine:
             if verify["success"]:
                 completed_steps.append(step)
                 await self._notify("ai_message", {"messages": [
-                    f"✅ AI confirmed step {i + 1} succeeded",
+                    f"✅ AI confirmed step {i + 1} succeeded: {verify['reply']}",
                     f"💰 Step cost — {cost_msg}",
                 ]})
             else:
                 await self._notify("ai_message", {"messages": [
-                    f"❌ AI determined step {i + 1} did not succeed: '{reason}'",
+                    f"❌ AI determined step {i + 1} did not succeed.",
+                    f"   Action: {result['detail']}",
                     f"   AI reply: {verify['reply']}",
                     f"💰 Step cost — {cost_msg}",
                 ]})
