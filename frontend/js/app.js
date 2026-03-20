@@ -168,11 +168,12 @@ function handleStepUpdate(data) {
 
     // Log
     const icon = data.success ? "✅" : "❌";
-    const replayTag = data.is_replay ? " [Replay]" : "";
-    addLog(
-        `${icon} Step ${data.step_index}: ${data.action_type} - ${data.action_detail}${replayTag}`,
-        data.success ? "success" : "error"
-    );
+    if (data.is_replay) {
+        const label = data.reason || data.action_detail;
+        addLog(`${icon} Step ${data.step_index}: ${label} [Replay]`, data.success ? "success" : "error");
+    } else {
+        addLog(`${icon} Step ${data.step_index}: ${data.action_type} - ${data.action_detail}`, data.success ? "success" : "error");
+    }
 }
 
 function handleComplete(data) {
@@ -244,19 +245,29 @@ function addStepCard(data) {
         badgeText = "Replay";
     }
 
-    const reasonHtml = data.reason
-        ? `<div class="step-reason"><span class="step-meta-label">Reason:</span> ${data.reason}</div>`
-        : "";
-
-    card.innerHTML = `
-        <div class="step-header">
-            <span class="step-number">Step ${data.step_index}</span>
-            <span class="step-badge ${badgeClass}">${badgeText}</span>
-        </div>
-        <div class="step-action">${data.action_type}</div>
-        <div class="step-detail">${data.action_detail}</div>
-        ${reasonHtml}
-    `;
+    if (data.is_replay) {
+        const label = data.reason || data.action_detail;
+        card.innerHTML = `
+            <div class="step-header">
+                <span class="step-number">Step ${data.step_index}</span>
+                <span class="step-badge ${badgeClass}">${badgeText}</span>
+            </div>
+            <div class="step-detail">${label}</div>
+        `;
+    } else {
+        const reasonHtml = data.reason
+            ? `<div class="step-reason"><span class="step-meta-label">Reason:</span> ${data.reason}</div>`
+            : "";
+        card.innerHTML = `
+            <div class="step-header">
+                <span class="step-number">Step ${data.step_index}</span>
+                <span class="step-badge ${badgeClass}">${badgeText}</span>
+            </div>
+            <div class="step-action">${data.action_type}</div>
+            <div class="step-detail">${data.action_detail}</div>
+            ${reasonHtml}
+        `;
+    }
 
     stepsContainer.appendChild(card);
     stepsContainer.scrollTop = stepsContainer.scrollHeight;

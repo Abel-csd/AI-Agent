@@ -56,7 +56,7 @@ def _task_hash(task_description: str) -> str:
 def find_matching_task(user_input: str) -> Optional[dict]:
     """
     Search the memory store for a task matching the user input.
-    Compares against both `task_description` (optimized) and `original_task` (raw user input)
+    Compares against `task_description` (raw original input) and `optimized_task`
     and uses the highest similarity score.
 
     Returns
@@ -70,10 +70,10 @@ def find_matching_task(user_input: str) -> Optional[dict]:
 
     for record in memory:
         score = _compute_similarity(user_input, record["task_description"])
-        # Also compare against original_task if present
-        original = record.get("original_task", "")
-        if original:
-            score = max(score, _compute_similarity(user_input, original))
+        # Also compare against optimized_task if present
+        optimized = record.get("optimized_task", "")
+        if optimized:
+            score = max(score, _compute_similarity(user_input, optimized))
         if score > best_score:
             best_score = score
             best_match = record
@@ -89,7 +89,7 @@ def save_successful_task(
     task_description: str,
     steps: list[dict],
     metadata: Optional[dict] = None,
-    original_task: Optional[str] = None,
+    optimized_task: Optional[str] = None,
 ):
     """
     Save a successful task execution record.
@@ -97,16 +97,22 @@ def save_successful_task(
     Parameters
     ----------
     task_description : str
-        The optimised task description (used as the primary search key)
+        The raw original user input (primary search key)
     steps : list[dict]
         List of successfully executed steps
     metadata : dict, optional
         Additional info such as environment, display_width, etc.
-    original_task : str, optional
-        The raw user input before optimisation (stored as a secondary search key)
+    optimized_task : str, optional
+        The AI-optimised version of the task (stored as a secondary search key)
     """
     memory = _load_memory()
     task_id = _task_hash(task_description)
+
+    # Re-sequence step indices to 1, 2, 3 ... regardless of AI loop iteration gaps
+    reindexed_steps = [
+        {**step, "step_index": idx + 1}
+        for idx, step in enumerate(steps)
+    ]
 
     # If a record with the same hash already exists, update it
     existing_idx = None
@@ -118,16 +124,26 @@ def save_successful_task(
     record = {
         "task_id": task_id,
         "task_description": task_description.strip(),
-        "original_task": (original_task or "").strip(),
-        "steps": steps,
+        "optimized_task": (optimized_task or "").strip(),
+        "steps": reindexed_steps,
         "metadata": metadata or {},
         "created_at": datetime.utcnow().isoformat(),
         "success_count": 1,
     }
 
     if existing_idx is not None:
-        record["success_count"] = memory[existing_idx].get("success_count", 0) + 1
-        memory[existing_idx] = record
+        existing = memory[existing_idx]
+        new_count = existing.get("success_count", 0) + 1
+        if existing.get("success_count", 0) >= 1:
+            # Steps have already been proven — preserve them.
+            # Only refresh optimized_task description and increment the counter.
+            existing["success_count"] = new_count
+            existing["optimized_task"] = (optimized_task or "").strip()
+            _save_memory(memory)
+            return existing
+        else:
+            record["success_count"] = new_count
+            memory[existing_idx] = record
     else:
         memory.append(record)
 
@@ -142,6 +158,7 @@ def list_all_tasks() -> list[dict]:
         {
             "task_id": r["task_id"],
             "task_description": r["task_description"],
+            "optimized_task": r.get("optimized_task", ""),
             "step_count": len(r.get("steps", [])),
             "success_count": r.get("success_count", 0),
             "created_at": r.get("created_at", ""),
