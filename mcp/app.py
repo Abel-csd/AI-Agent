@@ -130,4 +130,4 @@ async def run_action(task: list[dict[str, any]], max_iterations: int = None, max
                 "reason": action_reason,
             })
 
-    return {"success": True, "steps": successful_steps, "message": "Task complete"} 
+    return {"success": True, "steps": successful_steps, "message": "Action complete", "call_id": computer_call.call_id} 
