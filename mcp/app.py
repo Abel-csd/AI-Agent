@@ -11,9 +11,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from mcp.action_library import ActionExecutor
-from mcp.helpers import action_to_dict
-from mcp.screenshot import get_primary_monitor_info, take_screenshot
+from action_library import ActionExecutor
+from helpers import action_to_dict
+from screenshot import get_primary_monitor_info, take_screenshot
 from mcp.config import settings
 
 
