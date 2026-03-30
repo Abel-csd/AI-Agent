@@ -258,7 +258,7 @@ class ActionExecutor:
 
     def _handle_keypress(self, action) -> str:
         keys = getattr(action, "keys", [])
-        mapped = [KEY_MAPPING.get(k.lower(), k) for k in keys]
+        mapped = [KEY_MAPPING.get(k.lower(), k.lower()) for k in keys]
 
         if len(mapped) > 1:
             # Combination keys (e.g. Ctrl+C)
