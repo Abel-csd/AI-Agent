@@ -177,11 +177,53 @@ class ComputerUseAgent:
         iteration_offset: int = 0          # number of steps already done via replay
         _resume_from_failed_at: Optional[int] = None   # 0-based index of step where replay failed
         _resume_screenshot_b64: Optional[str] = None   # screen state at replay failure
+        _resume_failed_step: Optional[dict] = None     # cached step record that failed
+        _resume_completed_steps: list[dict] = []       # cached steps completed before failure
         _last_verbal_output: Optional[dict] = None     # last text-only AI output (for final verify step)
         _just_auto_replied: bool = False               # True when previous iteration ended with an auto-reply
         ai_total_input_tokens = 0
         ai_total_output_tokens = 0
         ai_total_cost_usd = 0.0
+        replay_input_tokens = 0
+        replay_output_tokens = 0
+        replay_cost_usd = 0.0
+        analysis_input_tokens = 0
+        analysis_output_tokens = 0
+        analysis_cost_usd = 0.0
+
+        async def emit_grand_total():
+            """Emit a combined cost summary across all phases to the frontend log."""
+            ai_combined_in   = analysis_input_tokens   + ai_total_input_tokens
+            ai_combined_out  = analysis_output_tokens  + ai_total_output_tokens
+            ai_combined_cost = analysis_cost_usd       + ai_total_cost_usd
+            grand_in   = replay_input_tokens  + ai_combined_in
+            grand_out  = replay_output_tokens + ai_combined_out
+            grand_cost = replay_cost_usd      + ai_combined_cost
+            lines = ["━━━━━━━━━━ 💰 Grand Total Cost Summary ━━━━━━━━━━"]
+            if replay_cost_usd > 0:
+                lines.append(
+                    f"  Replay verification : in={replay_input_tokens} out={replay_output_tokens} "
+                    f"cost=${replay_cost_usd:.6f}"
+                )
+            if ai_combined_cost > 0:
+                lines.append(
+                    f"  AI execution        : in={ai_combined_in} out={ai_combined_out} "
+                    f"cost=${ai_combined_cost:.6f}"
+                )
+            lines.append(
+                f"  ─────────────────────────────────────────────"
+            )
+            lines.append(
+                f"  TOTAL               : in={grand_in} out={grand_out} "
+                f"cost=${grand_cost:.6f} USD"
+            )
+            lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+            await self._notify("ai_message", {"messages": lines})
+            logger.info(
+                f"[Cost Grand Total] replay=${replay_cost_usd:.6f} + "
+                f"AI(analysis+exec)=${ai_combined_cost:.6f} "
+                f"= TOTAL=${grand_cost:.6f} USD"
+            )
 
         try:
             # 1. Ready
@@ -197,7 +239,12 @@ class ComputerUseAgent:
                 await self._notify("status", {"status": "replaying"})
                 logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
                 replay_result = await self.replay.replay_steps(cached_steps)
+                # Capture replay-phase costs regardless of outcome
+                replay_input_tokens = replay_result.get("total_input_tokens", 0)
+                replay_output_tokens = replay_result.get("total_output_tokens", 0)
+                replay_cost_usd = replay_result.get("total_cost_usd", 0.0)
                 if replay_result["ok"]:
+                    await emit_grand_total()
                     await self._notify("complete", {
                         "success": True,
                         "message": "Cached operation steps replayed successfully",
@@ -211,6 +258,10 @@ class ComputerUseAgent:
                     completed_replay_steps = replay_result["completed_steps"]
                     successful_steps = list(completed_replay_steps)
                     iteration_offset = len(successful_steps)
+                    _resume_completed_steps = list(completed_replay_steps)
+                    # Identify the cached step record that failed
+                    if _resume_from_failed_at is not None and cached_steps and _resume_from_failed_at < len(cached_steps):
+                        _resume_failed_step = cached_steps[_resume_from_failed_at]
                     await self._notify("status", {
                         "status": "replay_failed_fallback",
                         "message": (
@@ -220,11 +271,25 @@ class ComputerUseAgent:
                         ),
                     })
 
+            # Check cancellation after replay phase (covers both: cancelled-during-replay
+            # and the case where replay failed and would otherwise fall into AI execution)
+            if self._cancelled:
+                await emit_grand_total()
+                await self._notify("complete", {
+                    "success": False,
+                    "message": "Task cancelled by user",
+                    "total_steps": len(successful_steps),
+                })
+                return {"success": False, "steps": successful_steps, "message": "Task cancelled"}
+
             # 3. Analyse & optimise the test case (only when no cache hit)
             await self._notify("status", {"status": "analyzing_testcase", "message": "Analysing and optimising test case..."})
             await self._notify("ai_message", {"messages": ["🔍 Sending test case to AI for analysis and optimisation..."]})
             analysis = await self._analyze_test_case(task)
             optimized_task = analysis["optimized_task"]
+            analysis_input_tokens = analysis["input_tokens"]
+            analysis_output_tokens = analysis["output_tokens"]
+            analysis_cost_usd = analysis["cost_usd"]
 
             cost_msg = (
                 f"tokens: input={analysis['input_tokens']} output={analysis['output_tokens']} "
@@ -248,6 +313,17 @@ class ComputerUseAgent:
                 ]})
                 logger.info(f"[Analysis] No changes. {cost_msg}")
 
+            # Check cancellation after test-case analysis (before starting the expensive
+            # main-model API call)
+            if self._cancelled:
+                await emit_grand_total()
+                await self._notify("complete", {
+                    "success": False,
+                    "message": "Task cancelled by user",
+                    "total_steps": len(successful_steps),
+                })
+                return {"success": False, "steps": successful_steps, "message": "Task cancelled"}
+
             # 4. AI-driven execution
             await self._notify("status", {"status": "planning"})
 
@@ -260,15 +336,41 @@ class ComputerUseAgent:
             await self._notify("screenshot", {"screenshot": screenshot_b64, "phase": "initial"})
 
             # Build task context — include resume hint when picking up after a replay failure
+            resume_log_lines: list[str] = []
             if iteration_offset > 0 and _resume_from_failed_at is not None:
+                # Summarise completed steps
+                completed_summary_lines = []
+                for s in _resume_completed_steps:
+                    reason = s.get("reason") or s.get("action_detail", "")
+                    completed_summary_lines.append(f"  - Step {s['step_index']}: {reason}")
+                completed_summary = "\n".join(completed_summary_lines) if completed_summary_lines else "  (none)"
+
+                # Describe the failed step
+                failed_step_num = _resume_from_failed_at + 1
+                if _resume_failed_step:
+                    failed_reason = _resume_failed_step.get("reason") or _resume_failed_step.get("action_detail", "unknown")
+                    failed_desc = f"Step {failed_step_num}: {failed_reason}"
+                else:
+                    failed_desc = f"Step {failed_step_num}"
+
                 task_context = (
                     f"{optimized_task}\n\n"
-                    f"[Resume Context] Steps 1 to {iteration_offset} were already executed "
-                    f"successfully via cached replay. Step {_resume_from_failed_at + 1} then failed. "
-                    f"The attached screenshot shows the screen state at that point of failure. "
-                    f"Please analyse the screen and continue the task from step {_resume_from_failed_at + 1}. "
+                    f"[Resume Context]\n"
+                    f"The following steps were already completed successfully via cached replay:\n"
+                    f"{completed_summary}\n\n"
+                    f"The replay then failed at {failed_desc}.\n"
+                    f"The attached screenshot shows the screen state at that point of failure.\n"
+                    f"Please analyse the screen and continue the task from step {failed_step_num}.\n"
                     f"Do NOT re-execute steps 1 to {iteration_offset}."
                 )
+
+                resume_log_lines = [
+                    "📋 Resume context sent to AI:",
+                    "   Steps already completed via replay:",
+                    *[f"   {line.strip()}" for line in completed_summary_lines],
+                    f"   ❌ Failed at: {failed_desc}",
+                    f"   ▶️ AI will continue from step {failed_step_num}",
+                ]
             else:
                 task_context = optimized_task
 
@@ -278,6 +380,7 @@ class ComputerUseAgent:
                 f"🤖 Model: {settings.AZURE_OPENAI_MODEL}  |  Screen: {settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}  |  Env: {settings.ENVIRONMENT}",
                 *([
                     f"⏭️ Resuming from step {_resume_from_failed_at + 1} ({iteration_offset} step(s) already done via replay)",
+                    *resume_log_lines,
                 ] if iteration_offset > 0 else []),
                 "📤 Sending initial screenshot + task description, waiting for AI analysis...",
             ]})
@@ -310,6 +413,7 @@ class ComputerUseAgent:
 
             # Check for cancellation after first API call
             if self._cancelled:
+                await emit_grand_total()
                 await self._notify("complete", {
                     "success": False,
                     "message": "Task cancelled by user",
@@ -323,6 +427,7 @@ class ComputerUseAgent:
             for iteration in range(max_iterations):
                 # Check cancellation
                 if self._cancelled:
+                    await emit_grand_total()
                     await self._notify("complete", {
                         "success": False,
                         "message": "Task cancelled by user",
@@ -447,19 +552,38 @@ class ComputerUseAgent:
                                         text_outputs.append(t)
                     combined_text = " ".join(t.strip() for t in text_outputs if t.strip())
 
-                    # Save as verify candidate unless this response is a follow-up to our
-                    # own injected "proceed" message (which is never meaningful task output).
-                    if not _just_auto_replied and (combined_text or reasoning_messages):
-                        _last_verbal_output = {
-                            "text": combined_text,
-                            "reasoning": reasoning_messages,
-                        }
+                    # Heuristic: detect end-of-task wrap-up questions → treat as complete, do not auto-reply
+                    end_of_task_phrases = (
+                        "anything else", "is there anything", "anything you'd like",
+                        "anything you would like", "anything more", "let me know if",
+                        "feel free to", "would you like me to do anything",
+                        "further assistance", "further help", "anything specific",
+                        "any other", "any additional",
+                    )
+                    lower_text = combined_text.lower() if combined_text else ""
+                    is_end_of_task = any(p in lower_text for p in end_of_task_phrases)
 
-                    # Heuristic: if output ends with "?" or contains confirmation phrases, auto-reply
+                    if is_end_of_task:
+                        # Only save as verify if this is a genuine task response (not auto-reply follow-up)
+                        if not _just_auto_replied and (combined_text or reasoning_messages):
+                            _last_verbal_output = {
+                                "text": combined_text,
+                                "reasoning": reasoning_messages,
+                            }
+                        await self._notify("status", {"status": "ai_done", "message": "AI considers task complete"})
+                        break
+
+                    # Heuristic: mid-task confirmation question → auto-reply to keep going
                     confirmation_phrases = ("?", "should i", "shall i", "do you want", "would you like", "proceed")
-                    is_asking = combined_text and any(p in combined_text.lower() for p in confirmation_phrases)
+                    is_asking = combined_text and any(p in lower_text for p in confirmation_phrases)
 
                     if is_asking and iteration < max_iterations - 1:
+                        # Save the pre-confirmation verdict as the verify candidate before auto-replying
+                        if not _just_auto_replied and (combined_text or reasoning_messages):
+                            _last_verbal_output = {
+                                "text": combined_text,
+                                "reasoning": reasoning_messages,
+                            }
                         await self._notify("ai_message", {"messages": [
                             f"🔄 AI asked for confirmation, auto-replying to proceed: '{combined_text[:120]}'",
                         ]})
@@ -487,20 +611,24 @@ class ComputerUseAgent:
                         _just_auto_replied = True
                         continue  # re-enter the loop with the new response
 
-                    _just_auto_replied = False
-                    # No computer_call and not asking — model considers the task complete.
-                    # Fallback: if nothing was saved yet (e.g. sole text response), capture now.
-                    if _last_verbal_output is None and (combined_text or reasoning_messages):
+                    # No computer_call, not end-of-task, not asking — genuine task-complete text.
+                    # Only save if it's not a follow-up to our own injected "proceed" message.
+                    if not _just_auto_replied and (combined_text or reasoning_messages):
                         _last_verbal_output = {
                             "text": combined_text,
                             "reasoning": reasoning_messages,
                         }
+                    _just_auto_replied = False
                     await self._notify("status", {"status": "ai_done", "message": "AI considers task complete"})
                     break
 
                 computer_call = computer_calls[0]
                 call_id = computer_call.call_id
                 action = computer_call.action
+
+                # A computer_call means the AI moved past any confirmation — clear the flag
+                # so the eventual final text response is captured as the verify step.
+                _just_auto_replied = False
 
                 # Show action detail decided by AI
                 action_desc = describe_action(action)
@@ -527,6 +655,7 @@ class ComputerUseAgent:
                 for retry in range(max_retries):
                     # Check for cancellation before each retry
                     if self._cancelled:
+                        await emit_grand_total()
                         await self._notify("complete", {
                             "success": False,
                             "message": "Task cancelled by user",
@@ -598,6 +727,7 @@ class ComputerUseAgent:
 
                 # Check for cancellation before sending to model
                 if self._cancelled:
+                    await emit_grand_total()
                     await self._notify("complete", {
                         "success": False,
                         "message": "Task cancelled by user",
@@ -638,6 +768,7 @@ class ComputerUseAgent:
             )
             logger.info(f"[AI] {ai_cost_summary}")
             await self._notify("ai_message", {"messages": [ai_cost_summary]})
+            await emit_grand_total()
 
             # Append the AI's final verbal output as a non-replayable verification step
             if _last_verbal_output and successful_steps:
@@ -667,7 +798,7 @@ class ComputerUseAgent:
                     "success": True,
                     "message": "Task execution complete, operation steps saved",
                     "total_steps": len(successful_steps),
-                    "total_cost_usd": ai_total_cost_usd,
+                    "total_cost_usd": replay_cost_usd + analysis_cost_usd + ai_total_cost_usd,
                 })
                 return {"success": True, "steps": successful_steps, "message": "Task complete"}
             else:
@@ -675,7 +806,7 @@ class ComputerUseAgent:
                     "success": False,
                     "message": "No valid steps were executed",
                     "total_steps": 0,
-                    "total_cost_usd": ai_total_cost_usd,
+                    "total_cost_usd": replay_cost_usd + analysis_cost_usd + ai_total_cost_usd,
                 })
                 return {"success": False, "steps": [], "message": "No steps executed"}
 
