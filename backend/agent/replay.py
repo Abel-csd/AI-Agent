@@ -176,7 +176,8 @@ class ReplayEngine:
         for i, step in enumerate(steps):
             if self._is_cancelled():
                 await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64}
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
+                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
             raw = step.get("action_raw", {})
             action_type = step.get("action_type", "")
@@ -229,7 +230,8 @@ class ReplayEngine:
             if not result["success"]:
                 await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
                 logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64}
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
+                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
             # wait actions have no visible UI change to verify — skip AI verification.
             if result["action_type"] == "wait":
@@ -249,6 +251,12 @@ class ReplayEngine:
                 action_detail=result["detail"],
                 reason=step.get("reason", ""),
             )
+
+            # Check cancellation immediately after the (potentially slow) AI verify call
+            if self._is_cancelled():
+                await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+                return {"ok": False, "failed_at": i + 1, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
+                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
             inp = verify["input_tokens"]
             out = verify["output_tokens"]
@@ -282,7 +290,8 @@ class ReplayEngine:
                     f"💰 Step cost — {cost_msg}",
                 ]})
                 await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64}
+                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
+                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
         total_tokens = total_input_tokens + total_output_tokens
         summary_msg = (
@@ -295,4 +304,5 @@ class ReplayEngine:
         logger.info(f"[Replay] {summary_msg}")
         await self._notify("ai_message", {"messages": [summary_msg]})
 
-        return {"ok": True, "failed_at": None, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64}
+        return {"ok": True, "failed_at": None, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
+                "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
