@@ -23,10 +23,34 @@ const logContainer = $("#logContainer");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
 
+// ════════════════════════ Backend URL helpers ════════════════════════
+function getBackendHost() {
+    const runtimeConfig = window.__APP_CONFIG__ || {};
+    const configured = (
+        runtimeConfig.backendHttpBase ||
+        window.BACKEND_URL ||
+        ""
+    ).replace(/\/$/, "");
+
+    if (configured) return configured;
+
+    // Fallback: same host as the frontend (same-machine / reverse-proxy)
+    return `${location.protocol}//${location.host}`;
+}
+
+function getWsUrl(path) {
+    const base = getBackendHost();
+    const wsBase = base.replace(/^http/, "ws"); // http → ws, https → wss
+    return `${wsBase}${path}`;
+}
+
+function getApiUrl(path) {
+    return `${getBackendHost()}${path}`;
+}
+
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
-    const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${location.host}/ws`;
+    const url = getWsUrl("/ws");
 
     ws = new WebSocket(url);
 
@@ -391,7 +415,7 @@ function loadSavedTasks() {
         ws.send(JSON.stringify({ action: "get_tasks" }));
     } else {
         // Load via HTTP
-        fetch("/api/tasks")
+        fetch(getApiUrl("/api/tasks"))
             .then((res) => res.json())
             .then((data) => renderSavedTasks(data.tasks))
             .catch((err) => console.error("Failed to load tasks:", err));

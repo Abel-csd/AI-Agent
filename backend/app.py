@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
+from starlette.responses import Response
 
 from backend.config import settings
 from backend.api.routes import router as rest_router
@@ -47,7 +48,7 @@ app = FastAPI(
 # CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -57,7 +58,19 @@ app.add_middleware(
 # ── Static files ──────────────────────────────────────────────────────────────
 FRONTEND_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend")
 if os.path.exists(FRONTEND_DIR):
+    # Support both legacy /static/* and relative /css/*, /js/* asset paths.
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+    app.mount("/css", StaticFiles(directory=os.path.join(FRONTEND_DIR, "css")), name="css")
+    app.mount("/js", StaticFiles(directory=os.path.join(FRONTEND_DIR, "js")), name="js")
+
+
+@app.get("/config.js")
+async def frontend_config():
+    """Return frontend runtime config if present."""
+    config_path = os.path.join(FRONTEND_DIR, "config.js")
+    if os.path.exists(config_path):
+        return FileResponse(config_path, media_type="application/javascript")
+    return Response("window.__APP_CONFIG__ = window.__APP_CONFIG__ || {};", media_type="application/javascript")
 
 
 @app.get("/")

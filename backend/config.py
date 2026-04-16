@@ -44,6 +44,15 @@ class Settings:
     # ────────── Server ──────────
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
+    # Comma-separated list of allowed CORS origins.
+    # Use "*" to allow all (default, suitable for local / trusted networks).
+    # For production, set to the frontend origin, e.g.:
+    #   CORS_ORIGINS=http://frontend-host:3000,https://app.example.com
+    CORS_ORIGINS: list = [
+        o.strip()
+        for o in os.getenv("CORS_ORIGINS", "*").split(",")
+        if o.strip()
+    ]
 
 
 settings = Settings()
