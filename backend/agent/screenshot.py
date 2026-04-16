@@ -18,12 +18,28 @@ from backend.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _resolve_monitor(sct) -> dict:
+    """Return a valid monitor dict; fallback to monitor 1 if configured index is invalid."""
+    idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
+    max_idx = len(sct.monitors) - 1
+    if max_idx <= 0:
+        raise RuntimeError("No monitor detected by mss")
+
+    if idx < 1 or idx > max_idx:
+        logger.warning(
+            "PRIMARY_MONITOR_INDEX=%s is invalid (available: 1..%s). Fallback to 1.",
+            idx,
+            max_idx,
+        )
+        idx = 1
+
+    return sct.monitors[idx]
+
+
 def get_primary_monitor_info() -> dict:
     """Return the position and actual resolution of the selected monitor (default: PRIMARY_MONITOR_INDEX)."""
     with mss.mss() as sct:
-        # Print all monitor info at startup for debugging
-        idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
-        monitor = sct.monitors[idx]
+        monitor = _resolve_monitor(sct)
         return {
             "left": monitor["left"],
             "top": monitor["top"],
@@ -39,8 +55,7 @@ def take_screenshot_sync(display_width: int, display_height: int) -> Optional[st
     """
     try:
         with mss.mss() as sct:
-            idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
-            monitor = sct.monitors[idx]  # 1-based index for primary monitor
+            monitor = _resolve_monitor(sct)
             raw = sct.grab(monitor)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             img = img.resize((display_width, display_height), Image.LANCZOS)
@@ -109,8 +124,7 @@ def capture_jpeg_sync(quality: int = 50) -> Optional[bytes]:
     """
     try:
         with mss.mss() as sct:
-            idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
-            monitor = sct.monitors[idx]
+            monitor = _resolve_monitor(sct)
             raw = sct.grab(monitor)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             mon_w, mon_h = raw.size

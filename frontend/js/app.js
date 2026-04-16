@@ -7,13 +7,6 @@ let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
 
-// Backend endpoint configuration
-// 默认连接到与前端相同主机、端口 8000 的后端；
-// 如需单独部署前端，可在 index.html 中通过 window.BACKEND_HOST / window.BACKEND_PORT 覆盖。
-const BACKEND_HOST = window.BACKEND_HOST || window.location.hostname;
-const BACKEND_PORT = window.BACKEND_PORT || 8000;
-const BACKEND_HTTP_BASE = `${window.location.protocol}//${BACKEND_HOST}:${BACKEND_PORT}`;
-
 // ════════════════════════ DOM Elements ════════════════════════
 const $ = (sel) => document.querySelector(sel);
 const taskInput = $("#taskInput");
@@ -23,17 +16,41 @@ const btnStop = $("#btnStop");
 const statusIndicator = $("#statusIndicator");
 const statusText = $("#statusText");
 const stepCounter = $("#stepCounter");
-const liveStreamImg = $("#liveStreamImg");
 const screenshotPlaceholder = $("#screenshotPlaceholder");
+const liveStreamImg = $("#liveStreamImg");
 const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
 
+// ════════════════════════ Backend URL helpers ════════════════════════
+function getBackendHost() {
+    const runtimeConfig = window.__APP_CONFIG__ || {};
+    const configured = (
+        runtimeConfig.backendHttpBase ||
+        window.BACKEND_URL ||
+        ""
+    ).replace(/\/$/, "");
+
+    if (configured) return configured;
+
+    // Fallback: same host as the frontend (same-machine / reverse-proxy)
+    return `${location.protocol}//${location.host}`;
+}
+
+function getWsUrl(path) {
+    const base = getBackendHost();
+    const wsBase = base.replace(/^http/, "ws"); // http → ws, https → wss
+    return `${wsBase}${path}`;
+}
+
+function getApiUrl(path) {
+    return `${getBackendHost()}${path}`;
+}
+
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
-    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const url = `${protocol}//${BACKEND_HOST}:${BACKEND_PORT}/ws`;
+    const url = getWsUrl("/ws");
 
     ws = new WebSocket(url);
 
@@ -175,19 +192,17 @@ function handleStepUpdate(data) {
 
     // Log
     const icon = data.success ? "✅" : "❌";
-    if (data.is_replay) {
-        const label = data.reason || data.action_detail;
-        addLog(`${icon} Step ${data.step_index}: ${label} [Replay]`, data.success ? "success" : "error");
-    } else {
-        addLog(`${icon} Step ${data.step_index}: ${data.action_type} - ${data.reason}`, data.success ? "success" : "error");
-    }
+    const replayTag = data.is_replay ? " [Replay]" : "";
+    addLog(
+        `${icon} Step ${data.step_index}: ${data.action_type} - ${data.action_detail}${replayTag}`,
+        data.success ? "success" : "error"
+    );
 }
 
 function handleComplete(data) {
     isRunning = false;
     btnRun.disabled = false;
     btnStop.disabled = true;
-    stopStream();
 
     if (data.success) {
         setStatus("complete", `Task complete (${data.total_steps} steps)`);
@@ -213,8 +228,10 @@ function setStatus(state, text) {
 }
 
 function updateScreenshot(base64Data) {
-    // No-op: the main view is now a live MJPEG stream (/stream).
-    // Individual screenshots from step data are no longer pushed to the display.
+    if (!base64Data) return;
+    screenshotPlaceholder.style.display = "none";
+    liveStreamImg.style.display = "block";
+    liveStreamImg.src = `data:image/png;base64,${base64Data}`;
 }
 
 function addLog(message, level = "info") {
@@ -251,50 +268,30 @@ function addStepCard(data) {
         badgeText = "Replay";
     }
 
-    if (data.is_replay) {
-        const label = data.reason || data.action_detail;
-        card.innerHTML = `
-            <div class="step-header">
-                <span class="step-number">Step ${data.step_index}</span>
-                <span class="step-badge ${badgeClass}">${badgeText}</span>
-            </div>
-            <div class="step-detail">${label}</div>
-        `;
-    } else {
-        const reasonHtml = data.reason
-            ? `<div class="step-reason"><span class="step-meta-label">Reason:</span> ${data.reason}</div>`
-            : "";
-        card.innerHTML = `
-            <div class="step-header">
-                <span class="step-number">Step ${data.step_index}</span>
-                <span class="step-badge ${badgeClass}">${badgeText}</span>
-            </div>
-            <div class="step-action">${data.action_type}</div>
-            <div class="step-detail">${data.action_detail}</div>
-            ${reasonHtml}
-        `;
-    }
+    const reasonHtml = data.reason
+        ? `<div class="step-reason"><span class="step-meta-label">Reason:</span> ${data.reason}</div>`
+        : "";
+
+    card.innerHTML = `
+        <div class="step-header">
+            <span class="step-number">Step ${data.step_index}</span>
+            <span class="step-badge ${badgeClass}">${badgeText}</span>
+        </div>
+        <div class="step-action">${data.action_type}</div>
+        <div class="step-detail">${data.action_detail}</div>
+        ${reasonHtml}
+    `;
 
     stepsContainer.appendChild(card);
     stepsContainer.scrollTop = stepsContainer.scrollHeight;
-}
-
-function startStream() {
-    screenshotPlaceholder.style.display = "none";
-    liveStreamImg.style.display = "block";
-    liveStreamImg.src = "/stream?t=" + Date.now(); // unique URL forces a fresh connection
-}
-
-function stopStream() {
-    liveStreamImg.src = ""; // disconnect from the MJPEG stream
-    liveStreamImg.style.display = "none";
-    screenshotPlaceholder.style.display = "flex";
 }
 
 function resetUI() {
     currentStepCount = 0;
     stepCounter.textContent = "";
     stepsContainer.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
+    screenshotPlaceholder.style.display = "flex";
+    liveStreamImg.style.display = "none";
 }
 
 function initLogResizer() {
@@ -369,7 +366,6 @@ function startTask() {
     btnRun.disabled = true;
     btnStop.disabled = false;
     resetUI();
-    startStream();
 
     setStatus("running", "Submitting task...");
     addLog(`🚀 Submit task: ${task}`, "info");
@@ -398,7 +394,7 @@ function loadSavedTasks() {
         ws.send(JSON.stringify({ action: "get_tasks" }));
     } else {
         // Load via HTTP
-        fetch(`${BACKEND_HTTP_BASE}/api/tasks`)
+        fetch(getApiUrl("/api/tasks"))
             .then((res) => res.json())
             .then((data) => renderSavedTasks(data.tasks))
             .catch((err) => console.error("Failed to load tasks:", err));
@@ -414,7 +410,7 @@ function renderSavedTasks(tasks) {
     savedTasksList.innerHTML = tasks
         .map(
             (t) => `
-        <div class="saved-task-item" data-desc="${escapeAttr(t.task_description)}">
+        <div class="saved-task-item" onclick="reuseTask('${escapeHtml(t.task_description)}')">
             <div class="task-desc">${escapeHtml(t.task_description)}</div>
             <div class="task-meta">
                 ${t.step_count} steps  ·  success ${t.success_count} times  ·  ${formatDate(t.created_at)}
@@ -423,11 +419,6 @@ function renderSavedTasks(tasks) {
     `
         )
         .join("");
-
-    // Attach click listeners after DOM is built so any description text is safe
-    savedTasksList.querySelectorAll(".saved-task-item").forEach((el) => {
-        el.addEventListener("click", () => reuseTask(el.dataset.desc));
-    });
 }
 
 function reuseTask(description) {
@@ -440,16 +431,6 @@ function escapeHtml(str) {
     const div = document.createElement("div");
     div.textContent = str;
     return div.innerHTML;
-}
-
-function escapeAttr(str) {
-    // Safely encode a string for use inside a double-quoted HTML attribute
-    return String(str)
-        .replace(/&/g, "&amp;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
 }
 
 function formatDate(isoStr) {
