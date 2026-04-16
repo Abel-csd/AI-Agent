@@ -16,7 +16,7 @@ from helpers import action_to_dict
 
 logger = logging.getLogger(__name__)
 
-# ===== 动态注册 + 续租 =====
+# ===== 动态注册=====
 async def register_once():
     payload = {
         "agent_id": settings.AGENT_ID,
