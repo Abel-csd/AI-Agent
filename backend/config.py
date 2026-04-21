@@ -12,17 +12,23 @@ class Settings:
     # ────────── Azure OpenAI ──────────
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT", "")
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY", "")
-    AZURE_OPENAI_MODEL: str = os.getenv("AZURE_OPENAI_MODEL", "computer-use-preview")
-    AZURE_OPENAI_API_VERSION: str = os.getenv("AZURE_OPENAI_API_VERSION", "2024-12-01-preview")
-    # Pricing for the main agent model (USD per 1 million tokens)
-    AGENT_COST_INPUT_PER_M: float = float(os.getenv("AGENT_COST_INPUT_PER_M", "3.0"))
-    AGENT_COST_OUTPUT_PER_M: float = float(os.getenv("AGENT_COST_OUTPUT_PER_M", "12.0"))
+    CUA_MODEL: str = os.getenv("CUA_MODEL", "computer-use-preview")
+    CUA_API_VERSION: str = os.getenv("CUA_API_VERSION", "2024-12-01-preview")
+    # Pricing for the CUA model (USD per 1 million tokens)
+    CUA_COST_INPUT_PER_M: float = float(os.getenv("CUA_COST_INPUT_PER_M", "3.0"))
+    CUA_COST_OUTPUT_PER_M: float = float(os.getenv("CUA_COST_OUTPUT_PER_M", "12.0"))
 
-    # Vision model used for lightweight step-verification (must support image inputs, e.g. gpt-4o)
-    VISION_MODEL: str = os.getenv("VISION_MODEL", "gpt-4o")
-    # Pricing for the vision model (USD per 1 million tokens)
-    VISION_COST_INPUT_PER_M: float = float(os.getenv("VISION_COST_INPUT_PER_M", "2.5"))
-    VISION_COST_OUTPUT_PER_M: float = float(os.getenv("VISION_COST_OUTPUT_PER_M", "10.0"))
+    # ────────── Model mode: "cua" (computer-use-preview) or "gpt54" (gpt-5.4) ──────────
+    MODEL_MODE: str = os.getenv("MODEL_MODE", "cua")
+
+    # GPT-5.4 settings (used when MODEL_MODE="gpt54")
+    GPT54_MODEL: str = os.getenv("GPT54_MODEL", "gpt-5.4")
+    GPT54_API_VERSION: str = os.getenv("GPT54_API_VERSION", "2025-04-01-preview")
+    # Reasoning effort for gpt-5.4: "low" / "medium" / "high"
+    GPT54_REASONING_EFFORT: str = os.getenv("GPT54_REASONING_EFFORT", "medium")
+    # Pricing for gpt-5.4 (USD per 1 million tokens)
+    GPT54_COST_INPUT_PER_M: float = float(os.getenv("GPT54_COST_INPUT_PER_M", "2.5"))
+    GPT54_COST_OUTPUT_PER_M: float = float(os.getenv("GPT54_COST_OUTPUT_PER_M", "15.0"))
 
     # ────────── Auth method: "key" or "aad" (Azure AD / DefaultAzureCredential) ──────────
     AUTH_METHOD: str = os.getenv("AUTH_METHOD", "key")

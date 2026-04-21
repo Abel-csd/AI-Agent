@@ -6,6 +6,15 @@
 let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
+let currentMode = "cua"; // "cua" | "gpt54"
+
+function setMode(mode) {
+    currentMode = mode;
+    const label = document.getElementById("modelSelect").options[
+        document.getElementById("modelSelect").selectedIndex
+    ].text;
+    addLog(`🤖 Model switched to: ${label}`, "info");
+}
 
 // ════════════════════════ DOM Elements ════════════════════════
 const $ = (sel) => document.querySelector(sel);
@@ -372,6 +381,7 @@ function startTask() {
             action: "run_task",
             task: task,
             max_iterations: parseInt(maxIterations.value) || 30,
+            mode: currentMode,
         })
     );
 }

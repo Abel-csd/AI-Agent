@@ -17,6 +17,8 @@ from typing import Callable, Awaitable, Optional
 from backend.config import settings
 from backend.agent.task_memory import find_matching_task
 from backend.agent.screenshot import take_screenshot
+from backend.agent.prompt import step_verify_prompt
+from backend.agent.cost_tracker import CostTracker
 
 logger = logging.getLogger(__name__)
 
@@ -87,31 +89,14 @@ class ReplayEngine:
         -------
         dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
         """
-        intent_line = f"\n- Purpose of this step: {reason}" if reason else ""
-        prompt = (
-            f"A single UI action was just performed:\n"
-            f"- Action type: {action_detail}{intent_line}\n\n"
-            "Your job is to verify ONLY whether THIS specific action completed successfully.\n"
-            "Do NOT evaluate whether the overall task or any future steps are done.\n\n"
-            "Focus on the immediate, observable result of this action:\n"
-            "  • keypress WIN / Ctrl / Alt etc. → did the expected system UI respond "
-            "(e.g. Start menu opened, shortcut triggered)?\n"
-            "  • keypress ENTER / letter / number → was it accepted by the focused element?\n"
-            "  • click → did the target element react (highlight, menu open, dialog appear, state change)?\n"
-            "  • type → is the typed text now visible in the focused field?\n"
-            "  • drag → did the element or view change position?\n"
-            "  • scroll → did the content shift in the scrolled direction?\n\n"
-            "Reply with exactly 'YES' if this single action succeeded, or 'NO' if it clearly failed, "
-            "followed by one sentence describing only what you see as the immediate result."
-        )
         result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
         try:
             response = await self.client.responses.create(
-                model=settings.VISION_MODEL,
+                model=settings.GPT54_MODEL,
                 input=[{
                     "role": "user",
                     "content": [
-                        {"type": "input_text", "text": prompt},
+                        {"type": "input_text", "text": step_verify_prompt(action_detail, reason)},
                         {
                             "type": "input_image",
                             "image_url": f"data:image/png;base64,{screenshot_b64}",
@@ -126,9 +111,10 @@ class ReplayEngine:
                 out = getattr(usage, "output_tokens", 0) or 0
                 result["input_tokens"] = inp
                 result["output_tokens"] = out
-                result["cost_usd"] = (
-                    inp * settings.VISION_COST_INPUT_PER_M / 1_000_000
-                    + out * settings.VISION_COST_OUTPUT_PER_M / 1_000_000
+                result["cost_usd"] = CostTracker.compute_cost(
+                    inp, out,
+                    settings.GPT54_COST_INPUT_PER_M,
+                    settings.GPT54_COST_OUTPUT_PER_M,
                 )
             for item in getattr(response, "output", []):
                 text = ""

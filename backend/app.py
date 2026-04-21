@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     logger.info("🚀 AI Agent service starting")
     logger.info(f"   Azure Endpoint : {settings.AZURE_OPENAI_ENDPOINT}")
-    logger.info(f"   Model          : {settings.AZURE_OPENAI_MODEL}")
+    logger.info(f"   Model          : {settings.CUA_MODEL}")
     logger.info(f"   Display        : {settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}")
     logger.info(f"   Auth Method    : {settings.AUTH_METHOD}")
     yield

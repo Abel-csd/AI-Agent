@@ -82,7 +82,7 @@ async def websocket_endpoint(ws: WebSocket):
                     except Exception:
                         pass
 
-                agent = ComputerUseAgent(on_status=on_status)
+                agent = ComputerUseAgent(on_status=on_status, mode=msg.get("mode"))
                 current_agent = agent
 
                 async def _run_agent_task(a: ComputerUseAgent, t: str, mi: int, mr: int):

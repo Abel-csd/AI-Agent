@@ -135,6 +135,28 @@ textarea:focus {
     border-color: var(--accent-blue);
 }
 
+/* Model select dropdown */
+.model-select {
+    flex: 1;
+    padding: 6px 10px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+.model-select:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+}
+
+.model-select:hover {
+    border-color: var(--accent-blue);
+}
+
 .btn-primary {
     width: 100%;
     padding: 10px;

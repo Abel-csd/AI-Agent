@@ -18,7 +18,7 @@ router = APIRouter()
 
 @router.get("/api/health")
 async def health_check():
-    return {"status": "ok", "model": settings.AZURE_OPENAI_MODEL}
+    return {"status": "ok", "model": settings.CUA_MODEL}
 
 
 @router.get("/api/tasks")

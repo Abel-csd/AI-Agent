@@ -30,6 +30,13 @@
                         <label for="maxIterations">Max steps:</label>
                         <input type="number" id="maxIterations" value="30" min="1" max="100" />
                     </div>
+                    <div class="option-row">
+                        <label for="modelSelect">Model:</label>
+                        <select id="modelSelect" class="model-select" onchange="setMode(this.value)">
+                            <option value="cua">CUA (computer-use-preview)</option>
+                            <option value="gpt54">GPT-5.4</option>
+                        </select>
+                    </div>
                 </div>
 
                 <button id="btnRun" class="btn-primary" onclick="startTask()">

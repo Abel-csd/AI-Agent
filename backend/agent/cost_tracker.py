@@ -1,0 +1,114 @@
+"""
+Cost accumulation and reporting across all execution phases.
+
+Centralises the cost formula (inp * rate / 1_000_000) so that pricing
+changes only need to be made in one place, and provides a single
+`emit_grand_total` method for the summary banner.
+"""
+
+import logging
+from typing import Callable, Awaitable
+
+logger = logging.getLogger(__name__)
+
+
+class CostTracker:
+    def __init__(self):
+        # Replay phase
+        self.replay_input_tokens: int = 0
+        self.replay_output_tokens: int = 0
+        self.replay_cost_usd: float = 0.0
+
+        # Analysis phase
+        self.analysis_input_tokens: int = 0
+        self.analysis_output_tokens: int = 0
+        self.analysis_cost_usd: float = 0.0
+
+        # Main execution loop
+        self.ai_total_input_tokens: int = 0
+        self.ai_total_output_tokens: int = 0
+        self.ai_total_cost_usd: float = 0.0
+
+    # ── Populate from phase results ──────────────────────────
+
+    def add_replay(self, replay_result: dict) -> None:
+        self.replay_input_tokens = replay_result.get("total_input_tokens", 0)
+        self.replay_output_tokens = replay_result.get("total_output_tokens", 0)
+        self.replay_cost_usd = replay_result.get("total_cost_usd", 0.0)
+
+    def add_analysis(self, analysis_result: dict) -> None:
+        self.analysis_input_tokens = analysis_result.get("input_tokens", 0)
+        self.analysis_output_tokens = analysis_result.get("output_tokens", 0)
+        self.analysis_cost_usd = analysis_result.get("cost_usd", 0.0)
+
+    # ── Single formula — all cost calculations must use this ────────
+
+    @staticmethod
+    def compute_cost(inp: int, out: int, input_rate: float, output_rate: float) -> float:
+        """Compute USD cost from token counts and per-million rates."""
+        return inp * input_rate / 1_000_000 + out * output_rate / 1_000_000
+
+    def add_execution_tokens(
+        self,
+        inp: int,
+        out: int,
+        cost_input_per_m: float,
+        cost_output_per_m: float,
+    ) -> str:
+        """
+        Accumulate execution-loop token usage and return a formatted usage string
+        suitable for embedding in log lines.
+        """
+        cost_in  = CostTracker.compute_cost(inp, 0, cost_input_per_m, 0)
+        cost_out = CostTracker.compute_cost(0, out, 0, cost_output_per_m)
+        cost_total = cost_in + cost_out
+        self.ai_total_input_tokens += inp
+        self.ai_total_output_tokens += out
+        self.ai_total_cost_usd += cost_total
+        return (
+            f"  |  tokens: input={inp} (${cost_in:.4f}) "
+            f"output={out} (${cost_out:.4f}) "
+            f"total={inp + out} (${cost_total:.4f}) "
+            f"[running total: ${self.ai_total_cost_usd:.4f}]"
+        )
+
+    # ── Derived totals ───────────────────────────────────────
+
+    @property
+    def total_cost_usd(self) -> float:
+        return self.replay_cost_usd + self.analysis_cost_usd + self.ai_total_cost_usd
+
+    # ── Frontend reporting ───────────────────────────────────
+
+    async def emit_grand_total(self, notify_fn: Callable) -> None:
+        """Emit the grand-total cost banner to the frontend log."""
+        ai_combined_in = self.analysis_input_tokens + self.ai_total_input_tokens
+        ai_combined_out = self.analysis_output_tokens + self.ai_total_output_tokens
+        ai_combined_cost = self.analysis_cost_usd + self.ai_total_cost_usd
+        grand_in = self.replay_input_tokens + ai_combined_in
+        grand_out = self.replay_output_tokens + ai_combined_out
+        grand_cost = self.replay_cost_usd + ai_combined_cost
+
+        lines = ["━━━━━━━━━━ 💰 Grand Total Cost Summary ━━━━━━━━━━"]
+        if self.replay_cost_usd > 0:
+            lines.append(
+                f"  Replay verification : in={self.replay_input_tokens} "
+                f"out={self.replay_output_tokens} cost=${self.replay_cost_usd:.6f}"
+            )
+        if ai_combined_cost > 0:
+            lines.append(
+                f"  AI execution        : in={ai_combined_in} "
+                f"out={ai_combined_out} cost=${ai_combined_cost:.6f}"
+            )
+        lines.append("  ─────────────────────────────────────────────")
+        lines.append(
+            f"  TOTAL               : in={grand_in} out={grand_out} "
+            f"cost=${grand_cost:.6f} USD"
+        )
+        lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
+        await notify_fn("ai_message", {"messages": lines})
+        logger.info(
+            f"[Cost Grand Total] replay=${self.replay_cost_usd:.6f} + "
+            f"AI(analysis+exec)=${ai_combined_cost:.6f} "
+            f"= TOTAL=${grand_cost:.6f} USD"
+        )
