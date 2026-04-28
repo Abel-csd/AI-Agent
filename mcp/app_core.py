@@ -16,6 +16,10 @@ from helpers import action_to_dict
 
 logger = logging.getLogger(__name__)
 
+current_owner = None
+last_active_time = None
+OCCUPY_TIMEOUT = 300  # 秒
+
 # ===== 动态注册=====
 async def register_once():
     payload = {
@@ -125,3 +129,36 @@ async def execute_action( task: dict[str, any], step_index: int = None, max_retr
         except Exception as e:
             logger.error("执行动作失败: %s", e)
             return {"success": False, "message": str(e)}
+        
+def is_owner(user_id):
+    global current_owner, last_active_time
+    if current_owner and (time.time() - last_active_time > OCCUPY_TIMEOUT):
+        current_owner = None
+        last_active_time = None
+    return current_owner == user_id
+
+# 占用和释放机制，确保同一时间只有一个客户端在操作机器，并且有超时自动释放功能
+def occupy_machine(user_id):
+    global current_owner, last_active_time
+    if current_owner is None or (time.time() - last_active_time > OCCUPY_TIMEOUT):
+        current_owner = user_id
+        last_active_time = time.time()
+        return True
+    elif current_owner == user_id:
+        last_active_time = time.time()
+        return True
+    else:
+        return False
+
+# 释放占用的客户端标识
+def release_machine(user_id):
+    global current_owner, last_active_time
+    if current_owner == user_id:
+        current_owner = None
+        last_active_time = None
+        return True
+    return False
+
+def update_active_time():
+    global last_active_time
+    last_active_time = time.time()
