@@ -8,8 +8,8 @@ registering routers.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-import httpx
-from socket import socket
+import socket
+from typing import Any
 from app_core import is_owner, occupy_machine, register_once, get_local_ipv4_address, execute_action, release_machine, update_active_time
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -76,7 +76,7 @@ async def screenshot(user_id: str):
 # 此请求是接收前端发送的 action 执行请求的接口，后续会根据请求内容执行对应的 action，并返回执行结果和截图等信息
 # 接收的task是AI 请求后的output值，包含了一个或多个步骤，每个步骤里有reasoning（可选）和computer_call（必有，且每个步骤只有一个）。computer_call里有action字段，描述了要执行的动作细节。
 @app.post("/run_action")
-async def run_action(task: dict[str, any], user_id: str, step_index: int = None, max_retries: int = None):
+async def run_action(task: list[Any], user_id: str, step_index: int = None, max_retries: int = None):
     if not is_owner(user_id):
         raise HTTPException(status_code=423, detail="机器已被占用")
     update_active_time()

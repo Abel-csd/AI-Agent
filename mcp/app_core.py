@@ -3,7 +3,6 @@ import logging
 import time
 from typing import Dict, Any
 import asyncio
-from websockets import asyncio
 import httpx
 import platform
 import re
@@ -63,7 +62,7 @@ def build_meta() -> dict:
         "capabilities": ["execute_actions"]
     }
 
-async def execute_action( task: dict[str, any], step_index: int = None, max_retries: int = None) -> Dict[str, Any]:
+async def execute_action(task: list[Any], step_index: int = None, max_retries: int = None) -> Dict[str, Any]:
         try:
             # 定义一些全局变量来记录执行状态和结果
             successful_step: dict = {}
