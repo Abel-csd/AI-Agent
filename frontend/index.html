@@ -15,6 +15,17 @@
                 <p class="subtitle">Computer Use Preview</p>
             </div>
 
+            <!-- Registered Action Agents -->
+            <section class="agents-section" aria-labelledby="agentsHeading">
+                <div class="section-header">
+                    <h3 id="agentsHeading">Registered Agents</h3>
+                    <button class="btn-small" type="button" onclick="loadAgents()">Refresh</button>
+                </div>
+                <div id="agentsList" class="agents-list" aria-live="polite">
+                    <p class="empty-hint">Loading agents...</p>
+                </div>
+            </section>
+
             <!-- Task Input -->
             <div class="task-input-section">
                 <label for="taskInput">Describe the task you want to complete:</label>
@@ -95,6 +106,6 @@
         </aside>
     </div>
 
-    <script src="/static/js/app.js?v=4"></script>
+    <script src="/static/js/app.js?v=5"></script>
 </body>
 </html>

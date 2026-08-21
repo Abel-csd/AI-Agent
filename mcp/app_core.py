@@ -30,7 +30,7 @@ async def register_once():
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             r = await client.post(
-                f"{settings.CONTROL_URL}/api/agents/register",
+                f"{settings.CONTROL_URL}/api/register",
                 json=payload,
             )
             r.raise_for_status()

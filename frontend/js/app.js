@@ -22,6 +22,7 @@ const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
+const agentsList = $("#agentsList");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
@@ -385,6 +386,61 @@ function stopTask() {
     // UI state will be updated after receiving complete/status message from backend
 }
 
+// ════════════════════════ Registered Agents ════════════════════════
+async function loadAgents() {
+    agentsList.innerHTML = '<p class="empty-hint">Loading agents...</p>';
+
+    try {
+        const response = await fetch("/api/agents", { cache: "no-store" });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        renderAgents(data.agents);
+    } catch (error) {
+        console.error("Failed to load registered agents:", error);
+        agentsList.innerHTML = '<p class="empty-hint agent-list-error">Unable to load agents</p>';
+    }
+}
+
+function renderAgents(agents) {
+    agentsList.replaceChildren();
+
+    if (!Array.isArray(agents) || agents.length === 0) {
+        agentsList.innerHTML = '<p class="empty-hint">No registered agents</p>';
+        return;
+    }
+
+    agents.forEach((agent) => {
+        const item = document.createElement("div");
+        item.className = "agent-item";
+
+        const heading = document.createElement("div");
+        heading.className = "agent-heading";
+
+        const status = document.createElement("span");
+        status.className = "agent-status";
+        status.setAttribute("aria-label", "Registered");
+
+        const name = document.createElement("span");
+        name.className = "agent-name";
+        name.textContent = agent.meta?.hostname || agent.agent_id;
+
+        const address = document.createElement("div");
+        address.className = "agent-address";
+        address.textContent = `${agent.host}:${agent.port}`;
+
+        const tags = document.createElement("div");
+        tags.className = "agent-tags";
+        tags.textContent = Array.isArray(agent.meta?.tags) ? agent.meta.tags.join(" · ") : "";
+
+        heading.append(status, name);
+        item.append(heading, address);
+        if (tags.textContent) item.appendChild(tags);
+        agentsList.appendChild(item);
+    });
+}
+
 // ════════════════════════ Saved Tasks ════════════════════════
 function loadSavedTasks() {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -463,8 +519,10 @@ function formatDate(isoStr) {
 // ════════════════════════ Initialization ════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
     connectWebSocket();
+    loadAgents();
     loadSavedTasks();
     initLogResizer();
+    window.setInterval(loadAgents, 15000);
 
     // Ctrl+Enter shortcut
     taskInput.addEventListener("keydown", (e) => {

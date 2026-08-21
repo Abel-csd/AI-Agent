@@ -3,7 +3,7 @@ Pydantic data models
 """
 
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Any, Optional
 from enum import Enum
 
 
@@ -40,3 +40,11 @@ class WSMessage(BaseModel):
     """WebSocket message format"""
     type: str  # status / step / screenshot / error / complete / cached_steps
     data: dict = {}
+
+
+class AgentRegistration(BaseModel):
+    """Action Agent registration payload."""
+    agent_id: str = Field(..., min_length=1)
+    host: str = Field(..., min_length=1)
+    port: int = Field(..., ge=1, le=65535)
+    meta: dict[str, Any] = Field(default_factory=dict)

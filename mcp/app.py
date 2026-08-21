@@ -8,6 +8,7 @@ registering routers.
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from contextlib import suppress
 import socket
 from typing import Any
 from app_core import is_owner, occupy_machine, register_once, get_local_ipv4_address, execute_action, release_machine, update_active_time
@@ -23,12 +24,24 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+
+async def registration_heartbeat():
+    while True:
+        await asyncio.sleep(30)
+        await register_once()
+
 # ────────────────────────────── App Lifespan ──────────────────────────────
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("🚀 Action Agent service starting")
-    yield
-    logger.info("🛑 Action Agent service stopped")
+    heartbeat_task = asyncio.create_task(registration_heartbeat())
+    try:
+        yield
+    finally:
+        heartbeat_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await heartbeat_task
+        logger.info("🛑 Action Agent service stopped")
 
 
 app = FastAPI(
@@ -100,8 +113,3 @@ async def release(user_id: str):
         return {"success": True, "message": "释放成功"}
     else:
         raise HTTPException(status_code=403, detail="你不是当前占用者,无法释放机器")
-
-@app.on_event("startup")
-async def startup():
-    asyncio.create_task(register_once())
-    pass

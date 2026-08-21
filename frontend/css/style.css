@@ -69,6 +69,67 @@ body {
     font-size: 0.8rem;
 }
 
+/* ────────── Registered Agents ────────── */
+.agents-section {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.agents-section .section-header {
+    margin-bottom: 8px;
+}
+
+.agents-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 180px;
+    overflow-y: auto;
+}
+
+.agent-item {
+    padding: 9px 10px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+}
+
+.agent-heading {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.agent-status {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: var(--accent-green);
+}
+
+.agent-name {
+    overflow: hidden;
+    color: var(--text-primary);
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.agent-address,
+.agent-tags {
+    margin-top: 3px;
+    overflow-wrap: anywhere;
+    color: var(--text-muted);
+    font-size: 0.7rem;
+}
+
+.agent-list-error {
+    color: var(--accent-red);
+}
+
 /* ────────── Task Input ────────── */
 .task-input-section {
     padding: 16px 20px;
