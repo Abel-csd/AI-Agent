@@ -6,6 +6,7 @@
 let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
+let selectedAgentId = null;
 
 // ════════════════════════ DOM Elements ════════════════════════
 const $ = (sel) => document.querySelector(sel);
@@ -407,38 +408,98 @@ function renderAgents(agents) {
     agentsList.replaceChildren();
 
     if (!Array.isArray(agents) || agents.length === 0) {
+        selectedAgentId = null;
         agentsList.innerHTML = '<p class="empty-hint">No registered agents</p>';
         return;
+    }
+
+    if (!agents.some((agent) => agent.agent_id === selectedAgentId)) {
+        selectedAgentId = null;
     }
 
     agents.forEach((agent) => {
         const item = document.createElement("div");
         item.className = "agent-item";
+        item.dataset.agentId = agent.agent_id;
+        item.classList.toggle("is-selected", agent.agent_id === selectedAgentId);
 
-        const heading = document.createElement("div");
+        const heading = document.createElement("button");
+        heading.type = "button";
         heading.className = "agent-heading";
-
-        const status = document.createElement("span");
-        status.className = "agent-status";
-        status.setAttribute("aria-label", "Registered");
+        heading.setAttribute("aria-pressed", String(agent.agent_id === selectedAgentId));
+        heading.addEventListener("click", () => selectAgent(agent.agent_id));
 
         const name = document.createElement("span");
         name.className = "agent-name";
         name.textContent = agent.meta?.hostname || agent.agent_id;
 
-        const address = document.createElement("div");
-        address.className = "agent-address";
-        address.textContent = `${agent.host}:${agent.port}`;
+        const actions = document.createElement("div");
+        actions.className = "agent-actions";
 
-        const tags = document.createElement("div");
-        tags.className = "agent-tags";
-        tags.textContent = Array.isArray(agent.meta?.tags) ? agent.meta.tags.join(" · ") : "";
+        const occupyButton = document.createElement("button");
+        occupyButton.type = "button";
+        occupyButton.className = "agent-action agent-occupy";
+        occupyButton.textContent = "occupy";
+        occupyButton.addEventListener("click", () => controlAgent(agent, "occupy", item));
 
-        heading.append(status, name);
-        item.append(heading, address);
-        if (tags.textContent) item.appendChild(tags);
+        const releaseButton = document.createElement("button");
+        releaseButton.type = "button";
+        releaseButton.className = "agent-action agent-release";
+        releaseButton.textContent = "release";
+        releaseButton.addEventListener("click", () => controlAgent(agent, "release", item));
+
+        heading.appendChild(name);
+        actions.append(occupyButton, releaseButton);
+        item.append(heading, actions);
         agentsList.appendChild(item);
     });
+}
+
+function selectAgent(agentId) {
+    selectedAgentId = agentId;
+    agentsList.querySelectorAll(".agent-item").forEach((item) => {
+        const isSelected = item.dataset.agentId === selectedAgentId;
+        item.classList.toggle("is-selected", isSelected);
+        item.querySelector(".agent-heading")?.setAttribute("aria-pressed", String(isSelected));
+    });
+}
+
+async function controlAgent(agent, action, item) {
+    const buttons = item.querySelectorAll(".agent-action");
+    buttons.forEach((button) => { button.disabled = true; });
+
+    try {
+        const ip = agent.ip ?? agent.host;
+        const port = Number(agent.port);
+        if (!ip || !Number.isInteger(port) || port < 1 || port > 65535) {
+            throw new Error("Agent IP or port is invalid");
+        }
+
+        const clientUserId = getClientUserId(action === "occupy");
+        if (!clientUserId) {
+            throw new Error("Please occupy a machine before releasing it");
+        }
+
+        const endpoint = `http://${ip}:${port}/${action}`;
+        const response = await fetch(`${endpoint}?user_id=${encodeURIComponent(clientUserId)}`, {
+            method: "POST",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.detail || `HTTP ${response.status}`);
+        }
+
+        if (action === "occupy") {
+            selectAgent(agent.agent_id);
+            addLog(`已占用机器：${agent.meta?.hostname || agent.agent_id}`, "success");
+        } else {
+            addLog(`已释放机器：${agent.meta?.hostname || agent.agent_id}`, "success");
+        }
+    } catch (error) {
+        addLog(`${action === "occupy" ? "占用" : "释放"}机器失败：${error.message}`, "error");
+    } finally {
+        buttons.forEach((button) => { button.disabled = false; });
+    }
 }
 
 // ════════════════════════ Saved Tasks ════════════════════════
@@ -485,6 +546,16 @@ function reuseTask(description) {
 }
 
 // ════════════════════════ Utility Functions ════════════════════════
+function getClientUserId(createIfMissing = false) {
+    const storageKey = "agentClientUserId";
+    let userId = sessionStorage.getItem(storageKey);
+    if (!userId && createIfMissing) {
+        userId = globalThis.crypto?.randomUUID?.() || `web-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        sessionStorage.setItem(storageKey, userId);
+    }
+    return userId;
+}
+
 function escapeHtml(str) {
     const div = document.createElement("div");
     div.textContent = str;
@@ -522,7 +593,6 @@ document.addEventListener("DOMContentLoaded", () => {
     loadAgents();
     loadSavedTasks();
     initLogResizer();
-    window.setInterval(loadAgents, 15000);
 
     // Ctrl+Enter shortcut
     taskInput.addEventListener("keydown", (e) => {

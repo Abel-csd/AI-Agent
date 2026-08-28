@@ -88,28 +88,57 @@ body {
 }
 
 .agent-item {
+    width: 100%;
     padding: 9px 10px;
     background: var(--bg-tertiary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 8px;
+    transition: var(--transition);
+}
+
+.agent-item:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent-blue);
+}
+
+.agent-item:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+.agent-item.is-selected {
+    background: rgba(79, 143, 247, 0.14);
+    border-color: var(--accent-blue);
 }
 
 .agent-heading {
     display: flex;
     align-items: center;
-    gap: 7px;
+    width: 100%;
     min-width: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
 }
 
-.agent-status {
-    width: 8px;
-    height: 8px;
-    flex: 0 0 8px;
-    border-radius: 50%;
-    background: var(--accent-green);
+.agent-heading:focus-visible,
+.agent-action:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
 }
 
 .agent-name {
+    display: block;
+    width: 100%;
+    min-width: 0;
     overflow: hidden;
     color: var(--text-primary);
     font-size: 0.82rem;
@@ -118,12 +147,37 @@ body {
     white-space: nowrap;
 }
 
-.agent-address,
-.agent-tags {
-    margin-top: 3px;
-    overflow-wrap: anywhere;
-    color: var(--text-muted);
+.agent-actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 4px;
+    white-space: nowrap;
+}
+
+.agent-action {
+    padding: 4px 7px;
+    background: transparent;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-secondary);
+    font-family: inherit;
     font-size: 0.7rem;
+    cursor: pointer;
+}
+
+.agent-occupy:hover:not(:disabled) {
+    border-color: var(--accent-green);
+    color: var(--accent-green);
+}
+
+.agent-release:hover:not(:disabled) {
+    border-color: var(--accent-red);
+    color: var(--accent-red);
+}
+
+.agent-action:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
 }
 
 .agent-list-error {
@@ -304,6 +358,7 @@ textarea:focus {
     font-size: 0.85rem;
     margin-bottom: 4px;
     display: -webkit-box;
+    line-clamp: 2;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;

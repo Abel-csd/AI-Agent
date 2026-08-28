@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 
 async def registration_heartbeat():
     while True:
-        await asyncio.sleep(30)
         await register_once()
+        await asyncio.sleep(300)
 
 # ────────────────────────────── App Lifespan ──────────────────────────────
 @asynccontextmanager
