@@ -13,16 +13,46 @@ import asyncio
 import logging
 from typing import Optional, Callable, Awaitable
 
+import httpx
+
 from backend.config import settings
-from backend.agent.action_library import ActionExecutor
 from backend.agent.task_memory import find_matching_task, save_successful_task
 from backend.agent.client import create_openai_client
 from backend.agent.prompt import SYSTEM_INSTRUCTIONS, TESTCASE_ANALYSIS_PROMPT
-from backend.agent.screenshot import get_primary_monitor_info, take_screenshot
 from backend.agent.helpers import action_to_dict, describe_action
 from backend.agent.replay import ReplayEngine
 
 logger = logging.getLogger(__name__)
+
+
+class RemoteActionExecutor:
+    """Execute actions through the selected MCP service."""
+
+    def __init__(self, base_url: str, user_id: str):
+        self.base_url = base_url
+        self.user_id = user_id
+
+    async def execute(self, action) -> dict:
+        action_type = getattr(action, "type", "unknown")
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    f"{self.base_url}/run_action",
+                    params={"user_id": self.user_id},
+                    json=action_to_dict(action),
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            return {"success": False, "action_type": action_type, "detail": str(error)}
+
+        if isinstance(payload, dict) and payload.get("success") and isinstance(payload.get("data"), dict):
+            return payload["data"]
+        return {
+            "success": False,
+            "action_type": action_type,
+            "detail": payload.get("message", "Invalid agent response") if isinstance(payload, dict) else "Invalid agent response",
+        }
 
 
 # ──────────────────────── Core Agent ────────────────────────
@@ -38,6 +68,9 @@ class ComputerUseAgent:
 
     def __init__(
         self,
+        agent_host: str,
+        agent_port: int,
+        user_id: str,
         on_status: Optional[Callable[[dict], Awaitable[None]]] = None,
     ):
         """
@@ -47,15 +80,9 @@ class ComputerUseAgent:
                     receives dict: {"type": str, "data": dict}
         """
         self.client = create_openai_client()
-        self._monitor_info = get_primary_monitor_info()
-        self.executor = ActionExecutor(
-            display_width=settings.DISPLAY_WIDTH,
-            display_height=settings.DISPLAY_HEIGHT,
-            monitor_left=self._monitor_info["left"],
-            monitor_top=self._monitor_info["top"],
-            monitor_width=self._monitor_info["width"],
-            monitor_height=self._monitor_info["height"],
-        )
+        self._agent_base_url = f"http://{agent_host}:{agent_port}"
+        self._user_id = user_id
+        self.executor = RemoteActionExecutor(self._agent_base_url, self._user_id)
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
         self.replay = ReplayEngine(
@@ -63,11 +90,6 @@ class ComputerUseAgent:
             executor=self.executor,
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
-        )
-        logger.info(
-            f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
-            f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
-            f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
         )
 
     # ──────────── Cancel task ────────────
@@ -88,6 +110,23 @@ class ComputerUseAgent:
             await self.on_status({"type": msg_type, "data": data})
         except Exception:
             pass
+
+    async def _take_screenshot(self) -> str:
+        """Fetch a screenshot from the selected, occupied Action Agent."""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{self._agent_base_url}/screenshot",
+                    params={"user_id": self._user_id},
+                )
+                response.raise_for_status()
+                screenshot = response.json().get("screenshot")
+        except (httpx.HTTPError, ValueError) as error:
+            raise RuntimeError(f"Failed to get screenshot from selected agent: {error}") from error
+
+        if not isinstance(screenshot, str) or not screenshot:
+            raise RuntimeError("Selected agent returned an empty screenshot")
+        return screenshot
 
     # ──────────── Test-case analysis ────────────
 
@@ -332,7 +371,7 @@ class ComputerUseAgent:
             if _resume_screenshot_b64:
                 screenshot_b64 = _resume_screenshot_b64
             else:
-                screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+                screenshot_b64 = await self._take_screenshot()
             await self._notify("screenshot", {"screenshot": screenshot_b64, "phase": "initial"})
 
             # Build task context — include resume hint when picking up after a replay failure
@@ -665,11 +704,7 @@ class ComputerUseAgent:
 
                     action_result = await self.executor.execute(action)
 
-                    # Wait for UI response then take screenshot
-                    if action.type != "wait":
-                        await asyncio.sleep(1.0)
-
-                    screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+                    screenshot_b64 = await self._take_screenshot()
 
                     await self._notify("step", {
                         "step_index": step_index,

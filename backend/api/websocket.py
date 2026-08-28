@@ -26,7 +26,8 @@ async def websocket_endpoint(ws: WebSocket):
     Real-time task execution over WebSocket.
 
     Client → server messages:
-      { "action": "run_task",  "task": "...", "max_iterations": 30, "max_retries": 3 }
+    { "action": "run_task", "task": "...", "max_iterations": 30, "max_retries": 3,
+                "agent": {"host": "...", "port": 8000}, "user_id": "..." }
       { "action": "stop_task" }
       { "action": "get_tasks" }
       { "action": "ping" }
@@ -76,13 +77,33 @@ async def websocket_endpoint(ws: WebSocket):
                     await ws.send_json({"type": "error", "data": {"message": "Task description cannot be empty"}})
                     continue
 
+                target_agent = msg.get("agent")
+                user_id = msg.get("user_id")
+                if (
+                    not isinstance(target_agent, dict)
+                    or not isinstance(target_agent.get("host"), str)
+                    or not target_agent["host"].strip()
+                    or not isinstance(target_agent.get("port"), int)
+                    or isinstance(target_agent["port"], bool)
+                    or not 1 <= target_agent["port"] <= 65535
+                    or not isinstance(user_id, str)
+                    or not user_id.strip()
+                ):
+                    await ws.send_json({"type": "error", "data": {"message": "Select and occupy an agent before starting a task"}})
+                    continue
+
                 async def on_status(payload: dict):
                     try:
                         await ws.send_json(payload)
                     except Exception:
                         pass
 
-                agent = ComputerUseAgent(on_status=on_status)
+                agent = ComputerUseAgent(
+                    agent_host=target_agent["host"].strip(),
+                    agent_port=target_agent["port"],
+                    user_id=user_id.strip(),
+                    on_status=on_status,
+                )
                 current_agent = agent
 
                 async def _run_agent_task(a: ComputerUseAgent, t: str, mi: int, mr: int):

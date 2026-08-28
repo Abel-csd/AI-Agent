@@ -5,8 +5,10 @@
 // ════════════════════════ Global State ════════════════════════
 let ws = null;
 let isRunning = false;
+let isStarting = false;
 let currentStepCount = 0;
 let selectedAgentId = null;
+let registeredAgents = new Map();
 
 // ════════════════════════ DOM Elements ════════════════════════
 const $ = (sel) => document.querySelector(sel);
@@ -348,16 +350,51 @@ function initLogResizer() {
 }
 
 // ════════════════════════ Task Operations ════════════════════════
-function startTask() {
+async function startTask() {
     const task = taskInput.value.trim();
     if (!task) {
         addLog("⚠️ Please enter a task description", "warning");
         return;
     }
 
+    const selectedAgent = registeredAgents.get(selectedAgentId);
+    if (!selectedAgent) {
+        addLog("⚠️ Please select a registered agent and occupy it before starting", "warning");
+        return;
+    }
+
     if (!ws || ws.readyState !== WebSocket.OPEN) {
         addLog("❌ Not connected to server", "error");
         return;
+    }
+
+    const ip = selectedAgent.ip ?? selectedAgent.host;
+    const port = Number(selectedAgent.port);
+    const userId = getClientUserId();
+    if (!ip || !Number.isInteger(port) || port < 1 || port > 65535 || !userId) {
+        addLog("⚠️ Please occupy the selected agent before starting", "warning");
+        return;
+    }
+
+    isStarting = true;
+    btnRun.disabled = true;
+    try {
+        const response = await fetch(
+            `http://${ip}:${port}/status?user_id=${encodeURIComponent(userId)}`,
+            { cache: "no-store" }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.detail || `HTTP ${response.status}`);
+        }
+    } catch (error) {
+        addLog(`⚠️ The selected agent is not occupied by this session: ${error.message}`, "warning");
+        return;
+    } finally {
+        isStarting = false;
+        if (!isRunning) {
+            btnRun.disabled = false;
+        }
     }
 
     isRunning = true;
@@ -374,6 +411,8 @@ function startTask() {
             action: "run_task",
             task: task,
             max_iterations: parseInt(maxIterations.value) || 30,
+            agent: { host: ip, port: port },
+            user_id: userId,
         })
     );
 }
@@ -406,6 +445,9 @@ async function loadAgents() {
 
 function renderAgents(agents) {
     agentsList.replaceChildren();
+    registeredAgents = new Map(
+        (Array.isArray(agents) ? agents : []).map((agent) => [agent.agent_id, agent])
+    );
 
     if (!Array.isArray(agents) || agents.length === 0) {
         selectedAgentId = null;
