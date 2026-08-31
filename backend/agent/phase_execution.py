@@ -13,12 +13,14 @@ Raises on unrecoverable API errors.
 """
 
 import logging
-from typing import Callable
+from typing import Awaitable, Callable
 
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
 from backend.agent.model_strategy import ModelStrategy
 from backend.agent.action_serializer import describe_action
+
+logger = logging.getLogger(__name__)
 
 
 # ──────────────────────── Response parsing helpers ───────────────────
@@ -145,11 +147,10 @@ async def _handle_no_computer_call(
     (False, new_response) — loop should continue with new_response.
     """
     end_of_task_phrases = (
-        "anything else", "is there anything", "anything you'd like",
-        "anything you would like", "anything more", "let me know if",
-        "feel free to", "would you like me to do anything",
-        "further assistance", "further help", "anything specific",
-        "any other", "any additional",
+        "test case passed", "test passed", "task completed", "task complete",
+        "all steps completed", "all steps are complete", "final verdict: pass",
+        "final verdict: fail", "final verdict: blocked", "test case failed",
+        "test case blocked",
     )
     lower_text = combined_text.lower() if combined_text else ""
     is_end_of_task = any(p in lower_text for p in end_of_task_phrases)
@@ -188,11 +189,39 @@ async def _handle_no_computer_call(
         ctx.just_auto_replied = True
         return False, new_response
 
-    # No computer_call, not end-of-task, not asking — genuine task completion.
+    # A text-only reply that is not an explicit final verdict is not task
+    # completion. This prevents the model from stopping after saying "Next
+    # Action: click ..." without actually issuing its computer tool call.
+    if iteration < ctx.max_iterations - 1:
+        await notify_fn("ai_message", {"messages": [
+            "⚠️ AI returned text without an action. Requesting the next UI action through the computer tool...",
+        ]})
+        try:
+            return False, await client.responses.create(
+                model=strategy.model,
+                previous_response_id=response_id,
+                tools=strategy.tool_definitions,
+                tool_choice="required",
+                input=[{
+                    "role": "user",
+                    "content": (
+                        "The task is not complete. Execute the next required UI step now "
+                        "using the computer tool. Do not describe the action as text."
+                    ),
+                }],
+                truncation="auto",
+                reasoning=strategy.reasoning_param,
+            )
+        except Exception as e:
+            logger.error(f"Computer tool retry API call failed: {e}")
+            await notify_fn("error", {"message": f"Computer tool retry failed: {str(e)}"})
+            return True, None
+
+    # The model exhausted its action budget without a final verdict.
     if not ctx.just_auto_replied and (combined_text or reasoning_messages):
         ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
     ctx.just_auto_replied = False
-    await notify_fn("status", {"status": "ai_done", "message": "AI considers task complete"})
+    await notify_fn("status", {"status": "ai_done", "message": "AI stopped without a final computer action"})
     return True, None
 
 
@@ -207,6 +236,7 @@ async def run_execution_phase(
     cost_tracker: CostTracker,
     initial_response,
     is_cancelled_fn: Callable[[], bool],
+    capture_screenshot: Callable[[int, int], Awaitable[str]],
 ) -> bool:
     """
     Run the main AI→action execution loop.
@@ -281,7 +311,7 @@ async def run_execution_phase(
         # ── Action extraction + execution (delegated to strategy) ────────
         action_result, screenshot_b64, action, action_reason = await strategy.run_computer_call(
             computer_call, executor, step_index, action_reason,
-            ctx.max_retries, notify_fn, is_cancelled_fn,
+            ctx.max_retries, notify_fn, is_cancelled_fn, capture_screenshot,
         )
         if action_result is None:
             # Cancelled inside run_computer_call

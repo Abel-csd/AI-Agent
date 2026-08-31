@@ -51,5 +51,9 @@ class Settings:
     HOST: str = os.getenv("HOST", "0.0.0.0")
     PORT: int = int(os.getenv("PORT", "8000"))
 
+    # ────────── Remote desktop workers ──────────
+    # Configure a long, random shared secret before exposing the controller.
+    WORKER_TOKEN: str = os.getenv("WORKER_TOKEN", "")
+
 
 settings = Settings()

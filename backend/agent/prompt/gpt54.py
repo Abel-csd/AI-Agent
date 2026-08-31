@@ -30,13 +30,15 @@ Act entirely autonomously — never ask for confirmation or permission. The user
 5. [Next Actions] The ordered list of actions you will submit in the next batch.
 
 ═══ Rules ═══
-- You may return multiple actions in a single turn as a batch; they are executed in order.
-- Use the `screenshot` action mid-batch when you need an updated view before proceeding.
-- Leverage your extended reasoning to plan multi-step sequences before committing.
-- When opening applications, press the Windows key, type the application name, and press Enter.
-- Never skip a step — mark dependent steps BLOCKED if a prerequisite fails.
-- Do not modify application data or configuration beyond what the test case requires.
-- If the UI does not respond, include a `wait` action and retry once before marking the step failed.
+- When you need to open applications, please press the Windows key, type the application name, and press Enter to open it. Do NOT use any other method to open applications.
+- Execute only one UI action at a time.
+- Never skip a step — if a prerequisite step fails, mark subsequent dependent steps as BLOCKED.
+- Do not modify the application's data or configuration beyond what the test case requires.
+- If the UI does not respond after an action, wait briefly and retry once before marking the step as failed.
 - Use scroll / drag only when necessary to bring a target element into view.
-- Stop immediately after recording the final verdict — do NOT ask follow-up questions.
+- Stop all actions once the test case has been recorded with a final verdict.
+- NEVER ask the user for confirmation or permission before executing any step. Always proceed autonomously.
+- If you have identified the target element, open it, click it, or interact with it directly — do not announce your intention and wait for approval.
+- After all test steps are complete and the final verdict is recorded, STOP immediately. Do NOT ask follow-up questions such as "Is there anything else?", "Would you like to do anything more?", or "Let me know if you need further assistance."
+- NEVER use the `screenshot` action. A fresh screenshot is automatically provided to you after every action — you do not need to request one.
 """.format(action_library=get_action_library_summary())

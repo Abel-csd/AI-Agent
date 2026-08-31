@@ -1,0 +1,14 @@
+[
+  {
+    "team_id": "shared",
+    "name": "Shared test cases",
+    "created_at": "2026-07-29T08:28:48.934794+00:00",
+    "is_default": true
+  },
+  {
+    "team_id": "166d808b2d044a35968b4d61294ef56b",
+    "name": "Web team",
+    "created_at": "2026-07-29T08:42:30.079921+00:00",
+    "is_default": false
+  }
+]

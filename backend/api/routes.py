@@ -6,12 +6,24 @@ included by the app factory in app.py without circular imports.
 
 import asyncio
 
-from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import Response, StreamingResponse
 
-from backend.agent.task_memory import list_all_tasks, delete_task, clear_all_tasks
+from backend.agent.task_memory import (
+    create_manual_test_case,
+    delete_all_team_test_cases,
+    delete_task,
+    delete_team_test_case,
+    list_all_tasks,
+    update_test_case,
+    clear_all_tasks,
+)
+from backend.agent.report_store import get_report, list_reports
 from backend.agent.screenshot import capture_jpeg_sync
+from backend.agent.remote_desktop import worker_registry
+from backend.agent.team_store import create_team, delete_team, list_teams, team_exists, update_team
 from backend.config import settings
+from backend.models.schemas import TeamCreateRequest, TestCaseCreateRequest, TestCaseUpdateRequest
 
 router = APIRouter()
 
@@ -21,10 +33,122 @@ async def health_check():
     return {"status": "ok", "model": settings.CUA_MODEL}
 
 
+@router.get("/api/workers")
+async def get_workers():
+    """Return remote desktop workers currently connected to the controller."""
+    return {"workers": await worker_registry.list_workers()}
+
+
+@router.get("/api/workers/{worker_id}/frame")
+async def get_worker_frame(worker_id: str):
+    """Return the latest JPEG frame sent by one remote worker."""
+    frame = await worker_registry.get_frame(worker_id)
+    if frame is None:
+        raise HTTPException(status_code=404, detail="Worker is offline or has not sent a frame")
+    return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @router.get("/api/tasks")
-async def get_saved_tasks():
+async def get_saved_tasks(team_id: str | None = None):
     """Return all saved task records (summary only)."""
-    return {"tasks": list_all_tasks()}
+    return {"tasks": list_all_tasks(team_id)}
+
+
+@router.get("/api/teams")
+async def get_teams():
+    """Return collaboration teams, including the shared legacy team."""
+    return {"teams": list_teams()}
+
+
+@router.post("/api/teams", status_code=201)
+async def add_team(payload: TeamCreateRequest):
+    """Create a collaboration team."""
+    try:
+        return {"team": create_team(payload.name)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/api/teams/{team_id}")
+async def edit_team(team_id: str, payload: TeamCreateRequest):
+    """Rename an existing team."""
+    try:
+        team = update_team(team_id, payload.name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if team is None:
+        raise HTTPException(status_code=404, detail="Team not found")
+    return {"team": team}
+
+
+@router.delete("/api/teams/{team_id}")
+async def remove_team(team_id: str):
+    """Delete a custom team and all test cases it owns."""
+    try:
+        deleted = delete_team(team_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Team not found")
+    return {"success": True, "deleted_test_case_count": delete_all_team_test_cases(team_id)}
+
+
+@router.get("/api/teams/{team_id}/tasks")
+async def get_team_tasks(team_id: str):
+    """Return the saved test cases owned by one team."""
+    if not team_exists(team_id):
+        raise HTTPException(status_code=404, detail="Team not found")
+    return {"tasks": list_all_tasks(team_id)}
+
+
+@router.post("/api/teams/{team_id}/tasks", status_code=201)
+async def add_team_test_case(team_id: str, payload: TestCaseCreateRequest):
+    """Manually add a test case to a team."""
+    if not team_exists(team_id):
+        raise HTTPException(status_code=404, detail="Team not found")
+    try:
+        return {"task": create_manual_test_case(payload.task_description, team_id)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.patch("/api/teams/{team_id}/tasks/{task_id}")
+async def edit_team_test_case(team_id: str, task_id: str, payload: TestCaseUpdateRequest):
+    """Edit a test case that belongs to a team."""
+    if not team_exists(team_id):
+        raise HTTPException(status_code=404, detail="Team not found")
+    try:
+        task = update_test_case(task_id, team_id, payload.task_description)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if task is None:
+        raise HTTPException(status_code=404, detail="Test case not found")
+    return {"task": task}
+
+
+@router.delete("/api/teams/{team_id}/tasks/{task_id}")
+async def remove_team_test_case(team_id: str, task_id: str):
+    """Delete a test case that belongs to a team."""
+    if not team_exists(team_id):
+        raise HTTPException(status_code=404, detail="Team not found")
+    if not delete_team_test_case(task_id, team_id):
+        raise HTTPException(status_code=404, detail="Test case not found")
+    return {"success": True}
+
+
+@router.get("/api/reports")
+async def get_reports():
+    """Return execution reports newest first."""
+    return {"reports": list_reports()}
+
+
+@router.get("/api/reports/{report_id}")
+async def get_execution_report(report_id: str):
+    """Return one execution report."""
+    report = get_report(report_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"report": report}
 
 
 @router.delete("/api/tasks/{task_id}")

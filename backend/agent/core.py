@@ -25,8 +25,8 @@ from typing import Optional, Callable, Awaitable
 from backend.config import settings
 from backend.agent.action_library import ActionExecutor
 from backend.agent.client import create_openai_client
-from backend.agent.task_memory import save_successful_task
 from backend.agent.screenshot import get_primary_monitor_info
+from backend.agent.screenshot import take_screenshot
 from backend.agent.replay import ReplayEngine
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
@@ -54,6 +54,7 @@ class ComputerUseAgent:
         self,
         on_status: Optional[Callable[[dict], Awaitable[None]]] = None,
         mode: str = None,
+        desktop_session=None,
     ):
         """
         Parameters
@@ -69,14 +70,18 @@ class ComputerUseAgent:
         # Dedicated GPT-5.4 client for lightweight verification (replay + analysis).
         # Always uses GPT54_API_VERSION so it works regardless of the main model mode.
         self._verify_client = create_openai_client(api_version=settings.GPT54_API_VERSION)
-        self._monitor_info = get_primary_monitor_info()
-        self.executor = ActionExecutor(
+        self._desktop_session = desktop_session
+        self._monitor_info = get_primary_monitor_info() if desktop_session is None else None
+        self.executor = desktop_session or ActionExecutor(
             display_width=settings.DISPLAY_WIDTH,
             display_height=settings.DISPLAY_HEIGHT,
             monitor_left=self._monitor_info["left"],
             monitor_top=self._monitor_info["top"],
             monitor_width=self._monitor_info["width"],
             monitor_height=self._monitor_info["height"],
+        )
+        self._capture_screenshot = (
+            desktop_session.capture_screenshot if desktop_session else take_screenshot
         )
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
@@ -85,12 +90,14 @@ class ComputerUseAgent:
             executor=self.executor,
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
+            capture_screenshot=self._capture_screenshot,
         )
-        logger.info(
-            f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
-            f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
-            f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
-        )
+        if self._monitor_info:
+            logger.info(
+                f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
+                f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
+                f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
+            )
 
     # ──────────── Cancel task ────────────
 
@@ -119,6 +126,7 @@ class ComputerUseAgent:
         start_url: str = None,
         max_iterations: int = None,
         max_retries: int = None,
+        team_id: str = "shared",
     ) -> dict:
         """
         Execute a user task by delegating to four focused phase modules.
@@ -147,7 +155,12 @@ class ComputerUseAgent:
                 "message": "Task cancelled by user",
                 "total_steps": len(ctx.successful_steps),
             })
-            return {"success": False, "steps": ctx.successful_steps, "message": "Task cancelled"}
+            return {
+                "success": False,
+                "steps": ctx.successful_steps,
+                "message": "Task cancelled",
+                "total_cost_usd": cost_tracker.total_cost_usd,
+            }
 
         try:
             # ── Phase 1: Initialise ──────────────────────────
@@ -160,7 +173,7 @@ class ComputerUseAgent:
                 ctx, notify, self.replay, cost_tracker,
             )
             if early_exit:
-                return early_result
+                return {**early_result, "total_cost_usd": cost_tracker.total_cost_usd}
 
             if self._cancelled:
                 return await _cancelled_return()
@@ -173,7 +186,9 @@ class ComputerUseAgent:
 
             # ── Phase 4: Planning — initial screenshot + first AI call ──
             await notify("status", {"status": "planning"})
-            response, _ = await run_planning_phase(ctx, notify, self.strategy)
+            response, _ = await run_planning_phase(
+                ctx, notify, self.strategy, self._capture_screenshot,
+            )
 
             if self._cancelled:
                 await cost_tracker.emit_grand_total(notify)
@@ -182,7 +197,12 @@ class ComputerUseAgent:
                     "message": "Task cancelled by user",
                     "total_steps": 0,
                 })
-                return {"success": False, "steps": [], "message": "Task cancelled"}
+                return {
+                    "success": False,
+                    "steps": [],
+                    "message": "Task cancelled",
+                    "total_cost_usd": cost_tracker.total_cost_usd,
+                }
 
             await notify("status", {"status": "executing"})
 
@@ -191,6 +211,7 @@ class ComputerUseAgent:
                 ctx, notify, self.client, self.executor,
                 self.strategy, cost_tracker, response,
                 is_cancelled_fn=lambda: self._cancelled,
+                capture_screenshot=self._capture_screenshot,
             )
             if cancelled:
                 return await _cancelled_return()
@@ -227,23 +248,18 @@ class ComputerUseAgent:
                     })
 
             if ctx.successful_steps:
-                save_successful_task(
-                    task_description=task,
-                    steps=ctx.successful_steps,
-                    optimized_task=ctx.optimized_task,
-                    metadata={
-                        "display_width": settings.DISPLAY_WIDTH,
-                        "display_height": settings.DISPLAY_HEIGHT,
-                        "environment": settings.ENVIRONMENT,
-                    },
-                )
                 await notify("complete", {
                     "success": True,
-                    "message": "Task execution complete, operation steps saved",
+                    "message": "Task execution complete",
                     "total_steps": len(ctx.successful_steps),
                     "total_cost_usd": cost_tracker.total_cost_usd,
                 })
-                return {"success": True, "steps": ctx.successful_steps, "message": "Task complete"}
+                return {
+                    "success": True,
+                    "steps": ctx.successful_steps,
+                    "message": "Task complete",
+                    "total_cost_usd": cost_tracker.total_cost_usd,
+                }
             else:
                 await notify("complete", {
                     "success": False,
@@ -251,9 +267,19 @@ class ComputerUseAgent:
                     "total_steps": 0,
                     "total_cost_usd": cost_tracker.total_cost_usd,
                 })
-                return {"success": False, "steps": [], "message": "No steps executed"}
+                return {
+                    "success": False,
+                    "steps": [],
+                    "message": "No steps executed",
+                    "total_cost_usd": cost_tracker.total_cost_usd,
+                }
 
         except Exception as e:
             logger.exception("Task execution error")
             await notify("error", {"message": str(e)})
-            return {"success": False, "steps": ctx.successful_steps, "message": str(e)}
+            return {
+                "success": False,
+                "steps": ctx.successful_steps,
+                "message": str(e),
+                "total_cost_usd": cost_tracker.total_cost_usd,
+            }

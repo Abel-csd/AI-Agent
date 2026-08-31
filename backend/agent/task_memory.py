@@ -1,6 +1,7 @@
 """
-Task Memory module
-Saves successfully executed operation steps so identical requests can be replayed directly.
+Test-case storage module.
+Test cases are created manually and grouped by team. Historical records with
+captured steps remain readable for backwards compatibility and replay.
 """
 
 import json
@@ -46,9 +47,10 @@ def _compute_similarity(text_a: str, text_b: str) -> float:
     return SequenceMatcher(None, text_a.lower().strip(), text_b.lower().strip()).ratio()
 
 
-def _task_hash(task_description: str) -> str:
-    """Generate a hash ID from a task description"""
-    return hashlib.sha256(task_description.strip().lower().encode("utf-8")).hexdigest()[:16]
+def _task_hash(task_description: str, team_id: str = "") -> str:
+    """Generate a stable ID for a test case within a team."""
+    source = f"{team_id}:{task_description.strip().lower()}"
+    return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
 
 
 # ────────────────────────────── Public Interface ──────────────────────────────
@@ -85,75 +87,75 @@ def find_matching_task(user_input: str) -> Optional[dict]:
     return None
 
 
-def save_successful_task(
-    task_description: str,
-    steps: list[dict],
-    metadata: Optional[dict] = None,
-    optimized_task: Optional[str] = None,
-):
-    """
-    Save a successful task execution record.
+def create_manual_test_case(task_description: str, team_id: str) -> dict:
+    """Create a test case explicitly entered by a user.
 
-    Parameters
-    ----------
-    task_description : str
-        The raw original user input (primary search key)
-    steps : list[dict]
-        List of successfully executed steps
-    metadata : dict, optional
-        Additional info such as environment, display_width, etc.
-    optimized_task : str, optional
-        The AI-optimised version of the task (stored as a secondary search key)
+    Runs never create or update test cases. New manual cases deliberately have
+    no replay steps; the agent executes them normally when selected.
     """
+    cleaned_description = task_description.strip()
+    if not cleaned_description:
+        raise ValueError("Test case description cannot be empty")
+
     memory = _load_memory()
-    task_id = _task_hash(task_description)
-
-    # Re-sequence step indices to 1, 2, 3 ... regardless of AI loop iteration gaps
-    reindexed_steps = [
-        {**step, "step_index": idx + 1}
-        for idx, step in enumerate(steps)
-    ]
-
-    # If a record with the same hash already exists, update it
-    existing_idx = None
-    for i, rec in enumerate(memory):
-        if rec.get("task_id") == task_id:
-            existing_idx = i
-            break
+    if any(
+        record.get("team_id", "shared") == team_id
+        and record.get("task_description", "").casefold() == cleaned_description.casefold()
+        for record in memory
+    ):
+        raise ValueError("This team already has the same test case")
 
     record = {
-        "task_id": task_id,
-        "task_description": task_description.strip(),
-        "optimized_task": (optimized_task or "").strip(),
-        "steps": reindexed_steps,
-        "metadata": metadata or {},
+        "task_id": _task_hash(cleaned_description, team_id),
+        "task_description": cleaned_description,
+        "optimized_task": "",
+        "steps": [],
+        "metadata": {},
+        "team_id": team_id,
         "created_at": datetime.utcnow().isoformat(),
-        "success_count": 1,
+        "success_count": 0,
+        "created_manually": True,
     }
-
-    if existing_idx is not None:
-        existing = memory[existing_idx]
-        new_count = existing.get("success_count", 0) + 1
-        if existing.get("success_count", 0) >= 1:
-            # Steps have already been proven — preserve them.
-            # Only refresh optimized_task description and increment the counter.
-            existing["success_count"] = new_count
-            existing["optimized_task"] = (optimized_task or "").strip()
-            _save_memory(memory)
-            return existing
-        else:
-            record["success_count"] = new_count
-            memory[existing_idx] = record
-    else:
-        memory.append(record)
-
+    memory.append(record)
     _save_memory(memory)
     return record
 
 
-def list_all_tasks() -> list[dict]:
+def update_test_case(task_id: str, team_id: str, task_description: str) -> Optional[dict]:
+    """Update the text of a test case owned by the specified team."""
+    cleaned_description = task_description.strip()
+    if not cleaned_description:
+        raise ValueError("Test case description cannot be empty")
+
+    memory = _load_memory()
+    record = next(
+        (
+            item for item in memory
+            if item.get("task_id") == task_id and item.get("team_id", "shared") == team_id
+        ),
+        None,
+    )
+    if record is None:
+        return None
+    if any(
+        item.get("task_id") != task_id
+        and item.get("team_id", "shared") == team_id
+        and item.get("task_description", "").casefold() == cleaned_description.casefold()
+        for item in memory
+    ):
+        raise ValueError("This team already has the same test case")
+
+    record["task_description"] = cleaned_description
+    record["updated_at"] = datetime.utcnow().isoformat()
+    _save_memory(memory)
+    return record
+
+
+def list_all_tasks(team_id: Optional[str] = None) -> list[dict]:
     """List all saved tasks (summary only, without step details)"""
     memory = _load_memory()
+    if team_id:
+        memory = [record for record in memory if record.get("team_id", "shared") == team_id]
     return [
         {
             "task_id": r["task_id"],
@@ -162,6 +164,8 @@ def list_all_tasks() -> list[dict]:
             "step_count": len(r.get("steps", [])),
             "success_count": r.get("success_count", 0),
             "created_at": r.get("created_at", ""),
+            "team_id": r.get("team_id", "shared"),
+            "created_manually": r.get("created_manually", False),
         }
         for r in memory
     ]
@@ -175,6 +179,29 @@ def delete_task(task_id: str) -> bool:
         return False
     _save_memory(new_memory)
     return True
+
+
+def delete_team_test_case(task_id: str, team_id: str) -> bool:
+    """Delete a test case only when it belongs to the requested team."""
+    memory = _load_memory()
+    new_memory = [
+        record for record in memory
+        if not (record.get("task_id") == task_id and record.get("team_id", "shared") == team_id)
+    ]
+    if len(new_memory) == len(memory):
+        return False
+    _save_memory(new_memory)
+    return True
+
+
+def delete_all_team_test_cases(team_id: str) -> int:
+    """Delete every test case owned by a deleted team and return the count."""
+    memory = _load_memory()
+    new_memory = [record for record in memory if record.get("team_id", "shared") != team_id]
+    deleted_count = len(memory) - len(new_memory)
+    if deleted_count:
+        _save_memory(new_memory)
+    return deleted_count
 
 
 def clear_all_tasks():

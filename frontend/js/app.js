@@ -7,6 +7,14 @@ let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
 let currentMode = "cua"; // "cua" | "gpt54"
+let teams = [];
+let selectedTeamId = "shared";
+let editingTestCase = null;
+let deletingTestCase = null;
+let deletingTeam = null;
+let workers = [];
+let activeWorkerIds = new Set();
+let workerRefreshTimer = null;
 
 function setMode(mode) {
     currentMode = mode;
@@ -31,6 +39,12 @@ const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
+const taskTeamSelect = $("#taskTeamSelect");
+const teamsList = $("#teamsList");
+const teamTasksList = $("#teamTasksList");
+const reportsList = $("#reportsList");
+const machineTargetList = $("#machineTargetList");
+const machineScreenGrid = $("#machineScreenGrid");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
@@ -132,6 +146,17 @@ function handleServerMessage(msg) {
             renderSavedTasks(data.tasks);
             break;
 
+        case "report_created":
+            loadReports();
+            loadSavedTasks();
+            loadTeams();
+            break;
+
+        case "parallel_task_started":
+            activeWorkerIds = new Set(data.worker_ids || []);
+            renderMachineScreens();
+            break;
+
         case "pong":
             break;
 
@@ -186,6 +211,12 @@ function handleStepUpdate(data) {
 }
 
 function handleComplete(data) {
+    if (data.worker_id) activeWorkerIds.delete(data.worker_id);
+    if (activeWorkerIds.size > 0) {
+        addLog(`Machine ${data.worker_id} finished; ${activeWorkerIds.size} still running`, "info");
+        renderMachineScreens();
+        return;
+    }
     isRunning = false;
     btnRun.disabled = false;
     btnStop.disabled = true;
@@ -201,11 +232,11 @@ function handleComplete(data) {
 
     // Refresh saved tasks
     loadSavedTasks();
+    loadReports();
 }
 
 function handleFinalResult(data) {
-    if (!isRunning) return; // Already handled via complete
-    handleComplete(data);
+    if (!data.worker_id && isRunning) handleComplete(data);
 }
 
 // ════════════════════════ UI Updates ════════════════════════
@@ -282,15 +313,68 @@ function addStepCard(data) {
 }
 
 function startStream() {
-    screenshotPlaceholder.style.display = "none";
-    liveStreamImg.style.display = "block";
-    liveStreamImg.src = "/stream?t=" + Date.now(); // unique URL forces a fresh connection
+    renderMachineScreens();
+    if (workerRefreshTimer) clearInterval(workerRefreshTimer);
+    workerRefreshTimer = setInterval(() => {
+        if (activeWorkerIds.size) renderMachineScreens();
+    }, 750);
 }
 
 function stopStream() {
-    liveStreamImg.src = ""; // disconnect from the MJPEG stream
-    liveStreamImg.style.display = "none";
+    if (workerRefreshTimer) {
+        clearInterval(workerRefreshTimer);
+        workerRefreshTimer = null;
+    }
+    machineScreenGrid.hidden = true;
+    machineScreenGrid.innerHTML = "";
     screenshotPlaceholder.style.display = "flex";
+}
+
+async function loadWorkers() {
+    try {
+        const response = await fetch("/api/workers");
+        const data = await response.json();
+        workers = data.workers || [];
+        renderWorkerTargets();
+        if (activeWorkerIds.size) renderMachineScreens();
+    } catch (error) {
+        machineTargetList.innerHTML = '<p class="empty-hint">Unable to load machines</p>';
+    }
+}
+
+function renderWorkerTargets() {
+    const selected = new Set([...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value));
+    if (!workers.length) {
+        machineTargetList.innerHTML = '<p class="empty-hint">No remote machines connected</p>';
+        return;
+    }
+    machineTargetList.innerHTML = workers.map((worker) => `
+        <label class="machine-target-item"><input type="checkbox" value="${escapeAttr(worker.worker_id)}" ${selected.has(worker.worker_id) ? "checked" : ""}>
+        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></label>`).join("");
+}
+
+function selectedWorkerIds() {
+    return [...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value);
+}
+
+function renderMachineScreens() {
+    const screenWorkers = workers.filter((worker) => activeWorkerIds.has(worker.worker_id));
+    if (!screenWorkers.length) return;
+    screenshotPlaceholder.style.display = "none";
+    machineScreenGrid.hidden = false;
+    const visibleWorkerIds = screenWorkers.map((worker) => worker.worker_id).join("|");
+    if (machineScreenGrid.dataset.workerIds !== visibleWorkerIds) {
+        machineScreenGrid.dataset.workerIds = visibleWorkerIds;
+        machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
+        machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
+            <article class="machine-screen-card"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
+            <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} live screen"></article>`).join("");
+    }
+    const frameTime = Date.now();
+    screenWorkers.forEach((worker) => {
+        const image = machineScreenGrid.querySelector(`[data-worker-id="${CSS.escape(worker.worker_id)}"]`);
+        if (image) image.src = `/api/workers/${encodeURIComponent(worker.worker_id)}/frame?t=${frameTime}`;
+    });
 }
 
 function resetUI() {
@@ -366,6 +450,11 @@ function startTask() {
         addLog("❌ Not connected to server", "error");
         return;
     }
+    const targetWorkerIds = selectedWorkerIds();
+    if (!targetWorkerIds.length) {
+        addLog("Select at least one remote machine", "warning");
+        return;
+    }
 
     isRunning = true;
     btnRun.disabled = true;
@@ -380,15 +469,17 @@ function startTask() {
         JSON.stringify({
             action: "run_task",
             task: task,
+            team_id: taskTeamSelect.value || selectedTeamId,
             max_iterations: parseInt(maxIterations.value) || 30,
             mode: currentMode,
+            target_worker_ids: targetWorkerIds,
         })
     );
 }
 
 function stopTask() {
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "stop_task" }));
+        ws.send(JSON.stringify({ action: "stop_task", target_worker_ids: [...activeWorkerIds] }));
     }
     addLog("⚠️ Requesting task stop...", "warning");
     setStatus("running", "Cancelling...");
@@ -398,10 +489,10 @@ function stopTask() {
 // ════════════════════════ Saved Tasks ════════════════════════
 function loadSavedTasks() {
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "get_tasks" }));
+        ws.send(JSON.stringify({ action: "get_tasks", team_id: taskTeamSelect.value || selectedTeamId }));
     } else {
         // Load via HTTP
-        fetch("/api/tasks")
+        fetch(`/api/tasks?team_id=${encodeURIComponent(taskTeamSelect.value || selectedTeamId)}`)
             .then((res) => res.json())
             .then((data) => renderSavedTasks(data.tasks))
             .catch((err) => console.error("Failed to load tasks:", err));
@@ -410,7 +501,7 @@ function loadSavedTasks() {
 
 function renderSavedTasks(tasks) {
     if (!tasks || tasks.length === 0) {
-        savedTasksList.innerHTML = '<p class="empty-hint">No saved tasks</p>';
+        savedTasksList.innerHTML = '<p class="empty-hint">No test cases</p>';
         return;
     }
 
@@ -420,7 +511,7 @@ function renderSavedTasks(tasks) {
         <div class="saved-task-item" data-desc="${escapeAttr(t.task_description)}">
             <div class="task-desc">${escapeHtml(t.task_description)}</div>
             <div class="task-meta">
-                ${t.step_count} steps  ·  success ${t.success_count} times  ·  ${formatDate(t.created_at)}
+                ${t.created_manually ? "Manually added" : `${t.step_count} saved steps`}  ·  ${formatDate(t.created_at)}
             </div>
         </div>
     `
@@ -435,7 +526,415 @@ function renderSavedTasks(tasks) {
 
 function reuseTask(description) {
     taskInput.value = description;
+    navigateTo("agent");
     addLog(`📦 Loaded saved task: ${description}`, "info");
+}
+
+// ════════════════════════ Workspace Navigation ════════════════════════
+function navigateTo(view) {
+    const validViews = ["teams", "reports", "agent"];
+    const target = validViews.includes(view) ? view : "teams";
+
+    validViews.forEach((name) => {
+        const page = document.getElementById(`${name}View`);
+        page.hidden = name !== target;
+        document.querySelector(`.nav-item[data-view="${name}"]`).classList.toggle("active", name === target);
+    });
+
+    history.replaceState(null, "", `#${target}`);
+    if (target === "teams") loadTeams();
+    if (target === "reports") loadReports();
+    if (target === "agent") { loadSavedTasks(); loadWorkers(); }
+}
+
+// ════════════════════════ Teams ════════════════════════
+async function loadTeams() {
+    try {
+        const response = await fetch("/api/teams");
+        const data = await response.json();
+        teams = data.teams || [];
+        if (!teams.some((team) => team.team_id === selectedTeamId)) {
+            selectedTeamId = teams[0]?.team_id || "shared";
+        }
+        renderTeams();
+        renderTeamSelect();
+        loadTeamTasks();
+    } catch (error) {
+        console.error("Failed to load teams:", error);
+        teamsList.innerHTML = '<p class="empty-hint">Unable to load teams</p>';
+    }
+}
+
+function renderTeams() {
+    document.getElementById("teamCount").textContent = teams.length;
+    if (!teams.length) {
+        teamsList.innerHTML = '<p class="empty-hint">No teams yet</p>';
+        return;
+    }
+    teamsList.innerHTML = teams.map((team) => `
+        <button type="button" class="team-item team-select ${team.team_id === selectedTeamId ? "selected" : ""}" data-team-id="${escapeAttr(team.team_id)}">
+            <span class="team-avatar">${escapeHtml(team.name.charAt(0).toUpperCase())}</span>
+            <span><strong>${escapeHtml(team.name)}</strong><small>${team.is_default ? "Shared default team" : "Team workspace"}</small></span>
+        </button>`).join("");
+    teamsList.querySelectorAll(".team-select").forEach((element) => {
+        element.addEventListener("click", () => selectTeam(element.dataset.teamId));
+    });
+}
+
+function renderTeamSelect() {
+    taskTeamSelect.innerHTML = teams.map((team) =>
+        `<option value="${escapeAttr(team.team_id)}">${escapeHtml(team.name)}</option>`
+    ).join("");
+    taskTeamSelect.value = selectedTeamId;
+    taskTeamSelect.onchange = () => {
+        selectedTeamId = taskTeamSelect.value;
+        renderTeams();
+    };
+}
+
+function selectTeam(teamId) {
+    selectedTeamId = teamId;
+    renderTeams();
+    renderTeamSelect();
+    loadTeamTasks();
+}
+
+async function createTeam(event) {
+    event.preventDefault();
+    const input = document.getElementById("newTeamName");
+    const name = input.value.trim();
+    if (!name) return;
+    try {
+        const response = await fetch("/api/teams", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to create team");
+        input.value = "";
+        selectedTeamId = data.team.team_id;
+        await loadTeams();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+function startTeamNameEdit() {
+    const team = teams.find((item) => item.team_id === selectedTeamId);
+    if (!team) return;
+    document.getElementById("selectedTeamNameInput").value = team.name;
+    document.getElementById("selectedTeamName").hidden = true;
+    document.getElementById("selectedTeamNameEditor").hidden = false;
+    document.getElementById("selectedTeamNameInput").focus();
+}
+
+function cancelTeamNameEdit() {
+    document.getElementById("selectedTeamNameEditor").hidden = true;
+    document.getElementById("selectedTeamName").hidden = false;
+}
+
+function initTeamNameEditorOutsideClick() {
+    document.addEventListener("click", (event) => {
+        const editor = document.getElementById("selectedTeamNameEditor");
+        if (editor.hidden || editor.contains(event.target)) return;
+
+        const team = teams.find((item) => item.team_id === selectedTeamId);
+        const input = document.getElementById("selectedTeamNameInput");
+        if (!team || input.value.trim() === team.name) {
+            cancelTeamNameEdit();
+            return;
+        }
+
+        // Keep unsaved changes visible until the user saves or explicitly cancels.
+        event.preventDefault();
+        event.stopPropagation();
+    }, true);
+}
+
+async function saveSelectedTeamName(event) {
+    event.preventDefault();
+    const team = teams.find((item) => item.team_id === selectedTeamId);
+    if (!team) return;
+    const name = document.getElementById("selectedTeamNameInput").value.trim();
+    if (!name) return;
+    if (name === team.name) {
+        cancelTeamNameEdit();
+        return;
+    }
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(team.team_id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to edit team");
+        cancelTeamNameEdit();
+        await loadTeams();
+        loadReports();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+function deleteTeam(team) {
+    deletingTeam = team;
+    document.getElementById("deleteTeamName").textContent = team.name;
+    document.getElementById("deleteTeamConfirmationInput").value = "";
+    document.getElementById("confirmTeamDeleteButton").disabled = true;
+    document.getElementById("teamDeleteDialog").hidden = false;
+    document.getElementById("deleteTeamConfirmationInput").focus();
+}
+
+function deleteSelectedTeam() {
+    const team = teams.find((item) => item.team_id === selectedTeamId);
+    if (!team || team.is_default) return;
+    deleteTeam(team);
+}
+
+function closeTeamDeleteDialog() {
+    deletingTeam = null;
+    document.getElementById("teamDeleteDialog").hidden = true;
+}
+
+function updateTeamDeleteConfirmation() {
+    const typedName = document.getElementById("deleteTeamConfirmationInput").value.trim();
+    document.getElementById("confirmTeamDeleteButton").disabled = !deletingTeam || typedName !== deletingTeam.name;
+}
+
+async function confirmTeamDelete() {
+    if (!deletingTeam) return;
+    if (document.getElementById("deleteTeamConfirmationInput").value.trim() !== deletingTeam.name) return;
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(deletingTeam.team_id)}`, { method: "DELETE" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to delete team");
+        closeTeamDeleteDialog();
+        await loadTeams();
+        loadReports();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+async function loadTeamTasks() {
+    const selectedTeam = teams.find((team) => team.team_id === selectedTeamId);
+    document.getElementById("selectedTeamName").textContent = selectedTeam ? selectedTeam.name : "Test cases";
+    document.getElementById("deleteSelectedTeam").disabled = !selectedTeam || selectedTeam.is_default;
+    document.getElementById("deleteSelectedTeam").title = selectedTeam?.is_default ? "The shared default team cannot be deleted" : "Delete selected team";
+    cancelTeamNameEdit();
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(selectedTeamId)}/tasks`);
+        const data = await response.json();
+        renderTeamTasks(data.tasks || []);
+    } catch (error) {
+        console.error("Failed to load team tasks:", error);
+        teamTasksList.innerHTML = '<p class="empty-hint">Unable to load test cases</p>';
+    }
+}
+
+function renderTeamTasks(tasks) {
+    document.getElementById("selectedTeamMeta").textContent = `${tasks.length} saved test case${tasks.length === 1 ? "" : "s"}`;
+    if (!tasks.length) {
+        teamTasksList.innerHTML = '<p class="empty-hint">No saved test cases for this team</p>';
+        return;
+    }
+    teamTasksList.innerHTML = tasks.map((task) => `
+        <article class="testcase-item">
+            <button type="button" class="testcase-load" data-task-id="${escapeAttr(task.task_id)}">
+                <span class="testcase-title">${escapeHtml(task.task_description)}</span>
+                <span class="testcase-meta">${task.created_manually ? "Manually added" : `${task.step_count} saved steps`} · ${formatDate(task.created_at)}</span>
+            </button>
+            <div class="testcase-actions">
+                <button type="button" class="btn-small testcase-edit" data-task-id="${escapeAttr(task.task_id)}" aria-label="Edit test case">Edit</button>
+                <button type="button" class="btn-small btn-delete testcase-delete" data-task-id="${escapeAttr(task.task_id)}" aria-label="Delete test case">Delete</button>
+            </div>
+        </article>`).join("");
+    teamTasksList.querySelectorAll(".testcase-load").forEach((element) => {
+        const task = tasks.find((item) => item.task_id === element.dataset.taskId);
+        element.addEventListener("click", () => reuseTask(task.task_description));
+    });
+    teamTasksList.querySelectorAll(".testcase-edit").forEach((element) => {
+        const task = tasks.find((item) => item.task_id === element.dataset.taskId);
+        element.addEventListener("click", () => editTestCase(task));
+    });
+    teamTasksList.querySelectorAll(".testcase-delete").forEach((element) => {
+        const task = tasks.find((item) => item.task_id === element.dataset.taskId);
+        element.addEventListener("click", () => deleteTestCase(task));
+    });
+}
+
+async function createTestCase(event) {
+    event.preventDefault();
+    const input = document.getElementById("newTestCaseDescription");
+    const taskDescription = input.value.trim();
+    if (!taskDescription) return;
+
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(selectedTeamId)}/tasks`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ task_description: taskDescription }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to add test case");
+        input.value = "";
+        await loadTeamTasks();
+        loadSavedTasks();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+function editTestCase(task) {
+    editingTestCase = task;
+    document.getElementById("editTestCaseDescription").value = task.task_description;
+    document.getElementById("testCaseEditor").hidden = false;
+    document.getElementById("editTestCaseDescription").focus();
+}
+
+function closeTestCaseEditor() {
+    editingTestCase = null;
+    document.getElementById("testCaseEditor").hidden = true;
+}
+
+async function saveTestCaseEdit(event) {
+    event.preventDefault();
+    if (!editingTestCase) return;
+    const taskDescription = document.getElementById("editTestCaseDescription").value.trim();
+    if (!taskDescription) return;
+    if (taskDescription === editingTestCase.task_description.trim()) {
+        closeTestCaseEditor();
+        return;
+    }
+
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(selectedTeamId)}/tasks/${encodeURIComponent(editingTestCase.task_id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ task_description: taskDescription }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to edit test case");
+        closeTestCaseEditor();
+        await loadTeamTasks();
+        loadSavedTasks();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+async function deleteTestCase(task) {
+    deletingTestCase = task;
+    document.getElementById("deleteTestCaseDescription").textContent = task.task_description;
+    document.getElementById("testCaseDeleteDialog").hidden = false;
+}
+
+function closeTestCaseDeleteDialog() {
+    deletingTestCase = null;
+    document.getElementById("testCaseDeleteDialog").hidden = true;
+}
+
+async function confirmTestCaseDelete() {
+    if (!deletingTestCase) return;
+    const task = deletingTestCase;
+    try {
+        const response = await fetch(`/api/teams/${encodeURIComponent(selectedTeamId)}/tasks/${encodeURIComponent(task.task_id)}`, {
+            method: "DELETE",
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to delete test case");
+        closeTestCaseDeleteDialog();
+        await loadTeamTasks();
+        loadSavedTasks();
+    } catch (error) {
+        alert(error.message);
+    }
+}
+
+// ════════════════════════ Reports ════════════════════════
+async function loadReports() {
+    try {
+        const response = await fetch("/api/reports");
+        const data = await response.json();
+        renderReports(data.reports || []);
+    } catch (error) {
+        console.error("Failed to load reports:", error);
+        reportsList.innerHTML = '<p class="empty-hint">Unable to load reports</p>';
+    }
+}
+
+function renderReports(reports) {
+    closeReportDetail();
+    if (!reports.length) {
+        reportsList.innerHTML = '<p class="empty-hint">No reports yet. Run a test case to create one.</p>';
+        return;
+    }
+    reportsList.innerHTML = reports.map((report) => {
+        const team = teams.find((item) => item.team_id === report.team_id);
+        return `<button type="button" class="report-row" data-report-id="${escapeAttr(report.report_id)}" aria-label="Open report for ${escapeAttr(report.task_description)}">
+            <strong title="${escapeAttr(report.task_description)}">${escapeHtml(report.task_description)}</strong>
+            <span>${escapeHtml(team?.name || "Unknown team")}</span>
+            <span class="status-badge ${report.status === "success" ? "success" : "failed"}">${escapeHtml(report.status.charAt(0).toUpperCase() + report.status.slice(1))}</span>
+            <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(4)}</span>
+            <span>${Number(report.duration_seconds || 0).toFixed(1)}s</span><time>${formatDate(report.created_at)}</time>
+        </button>`;
+    }).join("");
+    reportsList.querySelectorAll(".report-row").forEach((element) => {
+        element.addEventListener("click", () => openReport(element.dataset.reportId));
+    });
+}
+
+async function openReport(reportId) {
+    const detail = document.getElementById("reportDetail");
+    const logContainer = document.getElementById("reportLogContainer");
+    detail.hidden = false;
+    document.getElementById("reportDetailTitle").textContent = "Loading execution log...";
+    document.getElementById("reportDetailMeta").textContent = "";
+    document.getElementById("reportDetailMessage").textContent = "";
+    logContainer.innerHTML = '<p class="empty-hint">Loading...</p>';
+
+    try {
+        const response = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to load report");
+        const report = data.report;
+        const team = teams.find((item) => item.team_id === report.team_id);
+        document.getElementById("reportDetailTitle").textContent = report.task_description;
+        document.getElementById("reportDetailMeta").textContent = `${team?.name || "Unknown team"} · ${report.worker_id || "Local controller"} · ${report.status} · ${formatDate(report.created_at)} · ${report.mode}`;
+        document.getElementById("reportDetailMessage").textContent = report.message || "No completion message was recorded.";
+        renderReportLogs(report.logs || []);
+        detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (error) {
+        document.getElementById("reportDetailTitle").textContent = "Unable to load execution log";
+        logContainer.innerHTML = '<p class="empty-hint">Please refresh and try again.</p>';
+        console.error("Failed to load report:", error);
+    }
+}
+
+function closeReportDetail() {
+    const detail = document.getElementById("reportDetail");
+    if (detail) detail.hidden = true;
+}
+
+function renderReportLogs(logs) {
+    const logContainer = document.getElementById("reportLogContainer");
+    logContainer.innerHTML = "";
+    if (!logs.length) {
+        logContainer.innerHTML = '<p class="empty-hint">This older report does not have a stored execution log.</p>';
+        return;
+    }
+    logs.forEach((log) => {
+        const entry = document.createElement("div");
+        entry.className = `report-log-entry log-${log.level || "info"}`;
+        const timestamp = document.createElement("time");
+        timestamp.textContent = formatLogTime(log.timestamp);
+        const message = document.createElement("span");
+        message.textContent = log.message || "";
+        entry.append(timestamp, message);
+        logContainer.appendChild(entry);
+    });
 }
 
 // ════════════════════════ Utility Functions ════════════════════════
@@ -470,11 +969,23 @@ function formatDate(isoStr) {
     }
 }
 
+function formatLogTime(isoStr) {
+    if (!isoStr) return "--:--:--";
+    try {
+        return new Date(isoStr).toLocaleTimeString("en-US", { hour12: false });
+    } catch {
+        return isoStr;
+    }
+}
+
 // ════════════════════════ Initialization ════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
     connectWebSocket();
-    loadSavedTasks();
+    loadTeams();
+    loadReports();
     initLogResizer();
+    initTeamNameEditorOutsideClick();
+    navigateTo(location.hash.replace("#", "") || "teams");
 
     // Ctrl+Enter shortcut
     taskInput.addEventListener("keydown", (e) => {

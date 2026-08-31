@@ -14,6 +14,21 @@ class TaskRequest(BaseModel):
     max_retries: int = Field(default=3, ge=1, le=10, description="Maximum retries per step")
 
 
+class TeamCreateRequest(BaseModel):
+    """A new collaboration team."""
+    name: str = Field(..., min_length=1, max_length=100, description="Team display name")
+
+
+class TestCaseCreateRequest(BaseModel):
+    """A test case manually added to a team."""
+    task_description: str = Field(..., min_length=1, max_length=10000, description="Test case instructions")
+
+
+class TestCaseUpdateRequest(BaseModel):
+    """An updated test case description."""
+    task_description: str = Field(..., min_length=1, max_length=10000, description="Test case instructions")
+
+
 class TaskStatus(str, Enum):
     PENDING = "pending"
     PLANNING = "planning"

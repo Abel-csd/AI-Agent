@@ -7,101 +7,89 @@
     <link rel="stylesheet" href="/static/css/style.css" />
 </head>
 <body>
-    <div class="app-container">
-        <!-- ────────── Left Panel ────────── -->
-        <aside class="sidebar">
-            <div class="sidebar-header">
-                <h1>🤖 AI Agent</h1>
-                <p class="subtitle">Computer Use Preview</p>
-            </div>
-
-            <!-- Task Input -->
-            <div class="task-input-section">
-                <label for="taskInput">Describe the task you want to complete:</label>
-                <textarea
-                    id="taskInput"
-                    placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results"
-                    rows="4"
-                    
-                ></textarea>
-
-                <div class="input-options">
-                    <div class="option-row">
-                        <label for="maxIterations">Max steps:</label>
-                        <input type="number" id="maxIterations" value="30" min="1" max="100" />
-                    </div>
-                    <div class="option-row">
-                        <label for="modelSelect">Model:</label>
-                        <select id="modelSelect" class="model-select" onchange="setMode(this.value)">
-                            <option value="cua">CUA (computer-use-preview)</option>
-                            <option value="gpt54">GPT-5.4</option>
-                        </select>
-                    </div>
-                </div>
-
-                <button id="btnRun" class="btn-primary" onclick="startTask()">
-                    ▶ Start
-                </button>
-                <button id="btnStop" class="btn-danger" onclick="stopTask()" disabled>
-                    ⏹ Stop
-                </button>
-            </div>
-
-            <!-- Saved Tasks -->
-            <div class="saved-tasks-section">
-                <div class="section-header">
-                    <h3>📋 Saved Tasks</h3>
-                    <button class="btn-small" onclick="loadSavedTasks()">Refresh</button>
-                </div>
-                <div id="savedTasksList" class="saved-tasks-list">
-                    <p class="empty-hint">No saved tasks</p>
+    <div class="app-shell">
+        <aside class="app-sidebar">
+            <div class="app-brand">
+                <span class="brand-mark">✦</span>
+                <div>
+                    <h1>AI Agent</h1>
+                    <p>Team workspace</p>
                 </div>
             </div>
+            <nav class="app-navigation" aria-label="Main navigation">
+                <button class="nav-item active" data-view="teams" onclick="navigateTo('teams')"><span>👥</span> Teams</button>
+                <button class="nav-item" data-view="reports" onclick="navigateTo('reports')"><span>📊</span> Reports</button>
+                <button class="nav-item" data-view="agent" onclick="navigateTo('agent')"><span>🤖</span> Agent</button>
+            </nav>
+            <p class="sidebar-footer">Computer Use Preview</p>
         </aside>
 
-        <!-- ────────── Main Content Area ────────── -->
-        <main class="main-content">
-            <!-- Status bar -->
-            <div class="status-bar">
-                <span id="statusIndicator" class="status-dot status-idle"></span>
-                <span id="statusText">Ready</span>
-                <span id="stepCounter" class="step-counter"></span>
-            </div>
-
-            <!-- Live screen view -->
-            <div class="screenshot-area">
-                <div id="screenshotPlaceholder" class="screenshot-placeholder">
-                    <p>🖥️ Waiting for task execution...</p>
-                    <p class="hint">Enter a task description and click "Start"</p>
+        <main class="page-host">
+            <section id="teamsView" class="page-view" aria-labelledby="teamsTitle">
+                <header class="page-header">
+                    <div><p class="eyebrow">WORKSPACE</p><h2 id="teamsTitle">Teams</h2><p>Manage teams and browse the test cases they own.</p></div>
+                    <form class="team-create-form" onsubmit="createTeam(event)">
+                        <input id="newTeamName" maxlength="100" placeholder="New team name" aria-label="New team name" required />
+                        <button class="btn-primary compact" type="submit">+ Create team</button>
+                    </form>
+                </header>
+                <div class="teams-layout">
+                    <section class="content-card teams-card"><div class="section-header"><h3>All teams</h3><span id="teamCount" class="count-pill">0</span></div><div id="teamsList" class="teams-list"></div></section>
+                    <section class="content-card testcases-card"><div class="section-header"><div class="selected-team-heading"><button id="selectedTeamName" class="selected-team-name" type="button" onclick="startTeamNameEdit()" title="Edit team name">Test cases</button><form id="selectedTeamNameEditor" class="inline-team-editor" onsubmit="saveSelectedTeamName(event)" hidden><input id="selectedTeamNameInput" maxlength="100" aria-label="Team name" required /><button class="inline-icon-button confirm" type="submit" aria-label="Save team name">✓</button><button class="inline-icon-button cancel" type="button" onclick="cancelTeamNameEdit()" aria-label="Cancel editing">×</button></form><p id="selectedTeamMeta" class="section-subtitle">Select a team to view its cases</p></div><div class="section-actions"><button class="btn-small" onclick="loadTeams()">Refresh</button><button id="deleteSelectedTeam" class="btn-small btn-delete" type="button" onclick="deleteSelectedTeam()">Delete</button></div></div><form class="testcase-create-form" onsubmit="createTestCase(event)"><label for="newTestCaseDescription">Add a test case manually</label><textarea id="newTestCaseDescription" rows="4" maxlength="10000" placeholder="Describe the test case steps to run..." required></textarea><button class="btn-primary compact" type="submit">+ Add test case</button></form><div id="teamTasksList" class="testcase-list"></div></section>
                 </div>
-                <img id="liveStreamImg" class="screenshot-img" style="display:none" alt="Live screen" />
-            </div>
+            </section>
 
-            <div id="logResizeHandle" class="log-resize-handle" title="Drag to resize execution log"></div>
+            <section id="reportsView" class="page-view" aria-labelledby="reportsTitle" hidden>
+                <header class="page-header"><div><p class="eyebrow">EXECUTION HISTORY</p><h2 id="reportsTitle">Reports</h2><p>Each completed, failed, or cancelled test-case run is recorded here.</p></div><button class="btn-small" onclick="loadReports()">Refresh</button></header>
+                <section class="content-card reports-card"><div class="report-table-header"><span>Test case</span><span>Team</span><span>Status</span><span>Steps</span><span>Cost</span><span>Run time</span><span>Started</span></div><div id="reportsList" class="reports-list"><p class="empty-hint">No reports yet</p></div></section>
+                <section id="reportDetail" class="content-card report-detail" aria-live="polite" hidden><header class="report-detail-header"><div><p class="eyebrow">RUN LOG</p><h3 id="reportDetailTitle">Execution report</h3><p id="reportDetailMeta" class="section-subtitle"></p></div><button class="btn-small" type="button" onclick="closeReportDetail()">Close</button></header><p id="reportDetailMessage" class="report-detail-message"></p><div id="reportLogContainer" class="report-log-container"></div></section>
+            </section>
 
-            <!-- Execution Log -->
-            <div class="log-section">
-                <div class="section-header">
-                    <h3>📝 Execution Log</h3>
-                    <button class="btn-small" onclick="clearLog()">Clear</button>
+            <section id="agentView" class="page-view agent-page" aria-label="Agent workspace" hidden>
+                <div class="agent-workspace">
+                    <aside class="sidebar agent-controls">
+                        <div class="sidebar-header"><h2>Run a test case</h2><p class="subtitle">Choose a team before starting.</p></div>
+                        <div class="task-input-section">
+                            <label for="taskTeamSelect">Team</label><select id="taskTeamSelect" class="model-select"></select>
+                            <div class="machine-target-section"><div class="section-header"><label>Target machines</label><button class="btn-small" type="button" onclick="loadWorkers()">Refresh</button></div><div id="machineTargetList" class="machine-target-list"><p class="empty-hint">No remote machines connected</p></div></div>
+                            <label for="taskInput">Describe the task you want to complete:</label>
+                            <textarea id="taskInput" placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results" rows="4"></textarea>
+                            <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="cua">CUA (computer-use-preview)</option><option value="gpt54">GPT-5.4</option></select></div></div>
+                            <button id="btnRun" class="btn-primary" onclick="startTask()">▶ Start</button><button id="btnStop" class="btn-danger" onclick="stopTask()" disabled>⏹ Stop</button>
+                        </div>
+                        <div class="saved-tasks-section"><div class="section-header"><h3>📋 Team test cases</h3><button class="btn-small" onclick="loadSavedTasks()">Refresh</button></div><div id="savedTasksList" class="saved-tasks-list"><p class="empty-hint">No test cases</p></div></div>
+                    </aside>
+                    <section class="main-content"><div class="status-bar"><span id="statusIndicator" class="status-dot status-idle"></span><span id="statusText">Ready</span><span id="stepCounter" class="step-counter"></span></div><div class="screenshot-area"><div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️ Waiting for remote machine selection...</p><p class="hint">Select one or more connected machines, then start a task</p></div><div id="machineScreenGrid" class="machine-screen-grid" hidden></div><img id="liveStreamImg" class="screenshot-img" style="display:none" alt="Live screen" /></div><div id="logResizeHandle" class="log-resize-handle" title="Drag to resize execution log"></div><div class="log-section"><div class="section-header"><h3>📝 Execution Log</h3><button class="btn-small" onclick="clearLog()">Clear</button></div><div id="logContainer" class="log-container"><div class="log-entry log-info">System ready, waiting for task input...</div></div></div></section>
+                    <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                 </div>
-                <div id="logContainer" class="log-container">
-                    <div class="log-entry log-info">System ready, waiting for task input...</div>
-                </div>
-            </div>
+            </section>
         </main>
-
-            <!-- ────────── Right Steps Panel ────────── -->
-        <aside class="steps-panel">
-            <div class="section-header">
-                <h3>📌 Execution Steps</h3>
-            </div>
-            <div id="stepsContainer" class="steps-container">
-                <p class="empty-hint">No steps executed yet</p>
-            </div>
-        </aside>
     </div>
-
-    <script src="/static/js/app.js?v=4"></script>
+    <div id="testCaseEditor" class="modal-backdrop" hidden>
+        <form class="modal-card" onsubmit="saveTestCaseEdit(event)" aria-labelledby="testCaseEditorTitle">
+            <div class="modal-header"><div><p class="eyebrow">TEST CASE</p><h3 id="testCaseEditorTitle">Edit test case</h3></div><button class="btn-small" type="button" onclick="closeTestCaseEditor()">Close</button></div>
+            <label for="editTestCaseDescription">Test case instructions</label>
+            <textarea id="editTestCaseDescription" rows="8" maxlength="10000" required></textarea>
+            <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTestCaseEditor()">Cancel</button><button class="btn-primary compact" type="submit">Save changes</button></div>
+        </form>
+    </div>
+    <div id="testCaseDeleteDialog" class="modal-backdrop" hidden>
+        <section class="modal-card modal-card-small" role="dialog" aria-modal="true" aria-labelledby="testCaseDeleteTitle">
+            <div class="modal-header"><div><p class="eyebrow">TEST CASE</p><h3 id="testCaseDeleteTitle">Delete test case?</h3></div><button class="btn-small" type="button" onclick="closeTestCaseDeleteDialog()">Close</button></div>
+            <p class="delete-dialog-copy">This action cannot be undone.</p>
+            <p id="deleteTestCaseDescription" class="delete-dialog-description"></p>
+            <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTestCaseDeleteDialog()">Cancel</button><button class="btn-danger compact" type="button" onclick="confirmTestCaseDelete()">Delete test case</button></div>
+        </section>
+    </div>
+    <div id="teamDeleteDialog" class="modal-backdrop" hidden>
+        <section class="modal-card modal-card-small" role="dialog" aria-modal="true" aria-labelledby="teamDeleteTitle">
+            <div class="modal-header"><div><p class="eyebrow">TEAM</p><h3 id="teamDeleteTitle">Delete team?</h3></div><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Close</button></div>
+            <p class="delete-dialog-copy">All test cases in this team will also be deleted. Existing reports will be kept. Type the team name below to confirm.</p>
+            <p id="deleteTeamName" class="delete-dialog-description"></p>
+            <input id="deleteTeamConfirmationInput" maxlength="100" placeholder="Type the team name" aria-label="Type the team name to confirm deletion" oninput="updateTeamDeleteConfirmation()" />
+            <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Cancel</button><button id="confirmTeamDeleteButton" class="btn-danger compact" type="button" onclick="confirmTeamDelete()" disabled>Delete team</button></div>
+        </section>
+    </div>
+    <script src="/static/js/app.js?v=13"></script>
 </body>
 </html>
