@@ -7,7 +7,7 @@ included by the app factory in app.py without circular imports.
 import asyncio
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import StreamingResponse
 
 from backend.agent.task_memory import (
     create_manual_test_case,
@@ -20,7 +20,6 @@ from backend.agent.task_memory import (
 )
 from backend.agent.report_store import get_report, list_reports
 from backend.agent.screenshot import capture_jpeg_sync
-from backend.agent.remote_desktop import worker_registry
 from backend.agent.team_store import create_team, delete_team, list_teams, team_exists, update_team
 from backend.config import settings
 from backend.models.schemas import TeamCreateRequest, TestCaseCreateRequest, TestCaseUpdateRequest
@@ -31,21 +30,6 @@ router = APIRouter()
 @router.get("/api/health")
 async def health_check():
     return {"status": "ok", "model": settings.CUA_MODEL}
-
-
-@router.get("/api/workers")
-async def get_workers():
-    """Return remote desktop workers currently connected to the controller."""
-    return {"workers": await worker_registry.list_workers()}
-
-
-@router.get("/api/workers/{worker_id}/frame")
-async def get_worker_frame(worker_id: str):
-    """Return the latest JPEG frame sent by one remote worker."""
-    frame = await worker_registry.get_frame(worker_id)
-    if frame is None:
-        raise HTTPException(status_code=404, detail="Worker is offline or has not sent a frame")
-    return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/tasks")

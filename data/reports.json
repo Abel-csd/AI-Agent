@@ -1,5 +1,333 @@
 [
   {
+    "report_id": "4fc333509562444aa096ba4a60d5d57d",
+    "task_description": "1. Open Visual Studio manually\n2. Create a New Console App Project",
+    "team_id": "shared",
+    "status": "cancelled",
+    "message": "Task cancelled",
+    "total_steps": 3,
+    "total_cost_usd": 0.043057,
+    "duration_seconds": 101.82,
+    "mode": "gpt54",
+    "created_at": "2026-08-31T10:08:44.173794+00:00",
+    "logs": [
+      {
+        "timestamp": "2026-08-31T10:07:02.350909+00:00",
+        "level": "info",
+        "message": "Status: initializing"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:02.351909+00:00",
+        "level": "info",
+        "message": "Status: checking_cache"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:02.352908+00:00",
+        "level": "info",
+        "message": "Analysing and optimising test case..."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:02.352908+00:00",
+        "level": "ai",
+        "message": "AI: 🔍 Sending test case to AI for analysis and optimisation..."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:04.882732+00:00",
+        "level": "ai",
+        "message": "AI: ℹ️ Test case analysis complete — no changes needed, using original."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:04.882732+00:00",
+        "level": "ai",
+        "message": "AI: 💰 Analysis cost — tokens: input=211 output=30 cost=$0.000978"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:04.882732+00:00",
+        "level": "info",
+        "message": "Status: planning"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:05.679568+00:00",
+        "level": "ai",
+        "message": "AI: 🔗 Connecting to Azure OpenAI (https://bys-xa-ai-resource.cognitiveservices.azure.com)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:05.679568+00:00",
+        "level": "ai",
+        "message": "AI: 🤖 Model: GPT-5.4 (gpt-5.4)  |  Screen: 1920x1080  |  Env: windows"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:05.679568+00:00",
+        "level": "ai",
+        "message": "AI: 📤 Sending initial screenshot + task description, waiting for AI analysis..."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: 📥 AI response received (response_id: resp_0059298dec30159c006a95524c5c548194a81f9bd6d8a7591c)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "info",
+        "message": "Status: executing"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: ━━━ AI Response (round 1, id: resp_0059298dec30159c006a95524c5c548194a81f9bd6d8a7591c) ━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: Status: completed  |  tokens: input=2998 ($0.0075) output=171 ($0.0026) total=3169 ($0.0101) [running total: $0.0101]"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: [0] 💭 AI thinking: (model returned no reasoning summary)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: [1] 🖥️ computer_call: (no action)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:14.098550+00:00",
+        "level": "ai",
+        "message": "AI: 🎯 AI decided action: screenshot"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:15.824178+00:00",
+        "level": "success",
+        "message": "Step 1 Succeeded: screenshot"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:15.893528+00:00",
+        "level": "ai",
+        "message": "AI: ✅ Action batch: screenshot - success"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:15.893528+00:00",
+        "level": "ai",
+        "message": "AI: 📸 Post-execution screenshot captured, sending to AI for next step analysis"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:15.893528+00:00",
+        "level": "ai",
+        "message": "AI: 📤 Sending screenshot to AI for analysis (round 2)..."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: ━━━ AI Response (round 2, id: resp_0059298dec30159c006a95525439d0819480f0de47526580a5) ━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: Status: completed  |  tokens: input=4703 ($0.0118) output=77 ($0.0012) total=4780 ($0.0129) [running total: $0.0230]"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: [0] 💭 AI thinking: (model returned no reasoning summary)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: [1] 📝 AI says: I can see the Windows desktop. To open Visual Studio manually as requested, I’ll start by opening the Start/Search interface with the Windows key, then search for Visual Studio."
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: [2] 🖥️ computer_call: (no action)"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:19.810363+00:00",
+        "level": "ai",
+        "message": "AI: 🎯 AI decided action: Keypress: WIN"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:22.468953+00:00",
+        "level": "success",
+        "message": "Step 2 Succeeded: Keypress: WIN"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:22.537476+00:00",
+        "level": "ai",
+        "message": "AI: ✅ Action batch: keypress - success"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:22.537476+00:00",
+        "level": "ai",
+        "message": "AI: 📸 Post-execution screenshot captured, sending to AI for next step analysis"
+      },
+      {
+        "timestamp": "2026-08-31T10:07:22.537476+00:00",
+        "level": "ai",
+        "message": "AI: 📤 Sending screenshot to AI for analysis (round 3)..."
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: ━━━ AI Response (round 3, id: resp_0059298dec30159c006a9552855aec8194bd7e2b84ac76d16a) ━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: Status: completed  |  tokens: input=7241 ($0.0181) output=67 ($0.0010) total=7308 ($0.0191) [running total: $0.0421]"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: [0] 💭 AI thinking: (model returned no reasoning summary)"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: [1] 📝 AI says: The Start menu is open with the search field ready. Next I’ll type “Visual Studio” to locate the full IDE."
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: [2] 🖥️ computer_call: (no action)"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:09.246222+00:00",
+        "level": "ai",
+        "message": "AI: 🎯 AI decided action: Type text: \"Visual Studio\""
+      },
+      {
+        "timestamp": "2026-08-31T10:08:12.146257+00:00",
+        "level": "success",
+        "message": "Step 3 Succeeded: Type text: \"Visual Studio\""
+      },
+      {
+        "timestamp": "2026-08-31T10:08:12.211767+00:00",
+        "level": "ai",
+        "message": "AI: ✅ Action batch: type - success"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:12.211767+00:00",
+        "level": "ai",
+        "message": "AI: 📸 Post-execution screenshot captured, sending to AI for next step analysis"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:12.211767+00:00",
+        "level": "ai",
+        "message": "AI: 📤 Sending screenshot to AI for analysis (round 4)..."
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "ai",
+        "message": "AI: ━━━━━━━━━━ 💰 Grand Total Cost Summary ━━━━━━━━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "ai",
+        "message": "AI:   AI execution        : in=15153 out=345 cost=$0.043057"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "ai",
+        "message": "AI:   ─────────────────────────────────────────────"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "ai",
+        "message": "AI:   TOTAL               : in=15153 out=345 cost=$0.043057 USD"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "ai",
+        "message": "AI: ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:08:44.172791+00:00",
+        "level": "error",
+        "message": "Task cancelled by user"
+      }
+    ]
+  },
+  {
+    "report_id": "23adf97a3ee34379a23d32e6ae5e2645",
+    "task_description": "1. Open Visual Studio manually\n2. Create a New Console App Project\n3. Configure Project Options\n4. Insert test code “Console.WriteLine(\"Hello World\")”\n5. Open the \"Find in Files\" tool，Find “Cons[ole]” use Regular Expressions \n6. Click on a result in the list, it will observe editor view",
+    "team_id": "shared",
+    "status": "cancelled",
+    "message": "Task cancelled",
+    "total_steps": 0,
+    "total_cost_usd": 0.0,
+    "duration_seconds": 49.32,
+    "mode": "cua",
+    "created_at": "2026-08-31T10:06:56.013154+00:00",
+    "logs": [
+      {
+        "timestamp": "2026-08-31T10:06:06.697474+00:00",
+        "level": "info",
+        "message": "Status: initializing"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:06.697474+00:00",
+        "level": "info",
+        "message": "Status: checking_cache"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:06.699471+00:00",
+        "level": "info",
+        "message": "Found matching historical task (similarity: 100%)"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:06.699471+00:00",
+        "level": "info",
+        "message": "Status: replaying"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:08.637526+00:00",
+        "level": "success",
+        "message": "Step 1 Succeeded: Launching Visual Studio from desktop"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:08.691542+00:00",
+        "level": "ai",
+        "message": "AI: 🔍 Verifying step 1/28: [keypress] Keypress ['WIN']"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "info",
+        "message": "Task cancelled by user"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "info",
+        "message": "Cache replay failed at step 2, resuming with AI from that step (0 step(s) already completed via replay)"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "ai",
+        "message": "AI: ━━━━━━━━━━ 💰 Grand Total Cost Summary ━━━━━━━━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "ai",
+        "message": "AI:   ─────────────────────────────────────────────"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "ai",
+        "message": "AI:   TOTAL               : in=0 out=0 cost=$0.000000 USD"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.012155+00:00",
+        "level": "ai",
+        "message": "AI: ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+      },
+      {
+        "timestamp": "2026-08-31T10:06:56.013154+00:00",
+        "level": "error",
+        "message": "Task cancelled by user"
+      }
+    ]
+  },
+  {
     "report_id": "d7acfe2a31d242b4b584299961755db5",
     "task_description": "Buy a plane ticket on 8/20/2026, from Xi'an to Shanghai.",
     "team_id": "shared",

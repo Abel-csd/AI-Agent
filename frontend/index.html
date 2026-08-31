@@ -51,7 +51,6 @@
                         <div class="sidebar-header"><h2>Run a test case</h2><p class="subtitle">Choose a team before starting.</p></div>
                         <div class="task-input-section">
                             <label for="taskTeamSelect">Team</label><select id="taskTeamSelect" class="model-select"></select>
-                            <div class="machine-target-section"><div class="section-header"><label>Target machines</label><button class="btn-small" type="button" onclick="loadWorkers()">Refresh</button></div><div id="machineTargetList" class="machine-target-list"><p class="empty-hint">No remote machines connected</p></div></div>
                             <label for="taskInput">Describe the task you want to complete:</label>
                             <textarea id="taskInput" placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results" rows="4"></textarea>
                             <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="cua">CUA (computer-use-preview)</option><option value="gpt54">GPT-5.4</option></select></div></div>
@@ -59,7 +58,7 @@
                         </div>
                         <div class="saved-tasks-section"><div class="section-header"><h3>📋 Team test cases</h3><button class="btn-small" onclick="loadSavedTasks()">Refresh</button></div><div id="savedTasksList" class="saved-tasks-list"><p class="empty-hint">No test cases</p></div></div>
                     </aside>
-                    <section class="main-content"><div class="status-bar"><span id="statusIndicator" class="status-dot status-idle"></span><span id="statusText">Ready</span><span id="stepCounter" class="step-counter"></span></div><div class="screenshot-area"><div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️ Waiting for remote machine selection...</p><p class="hint">Select one or more connected machines, then start a task</p></div><div id="machineScreenGrid" class="machine-screen-grid" hidden></div><img id="liveStreamImg" class="screenshot-img" style="display:none" alt="Live screen" /></div><div id="logResizeHandle" class="log-resize-handle" title="Drag to resize execution log"></div><div class="log-section"><div class="section-header"><h3>📝 Execution Log</h3><button class="btn-small" onclick="clearLog()">Clear</button></div><div id="logContainer" class="log-container"><div class="log-entry log-info">System ready, waiting for task input...</div></div></div></section>
+                    <section class="main-content"><div class="status-bar"><span id="statusIndicator" class="status-dot status-idle"></span><span id="statusText">Ready</span><span id="stepCounter" class="step-counter"></span></div><div class="screenshot-area"><div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️ Waiting for task execution...</p><p class="hint">Enter a task description and click "Start"</p></div><img id="liveStreamImg" class="screenshot-img" style="display:none" alt="Live screen" /></div><div id="logResizeHandle" class="log-resize-handle" title="Drag to resize execution log"></div><div class="log-section"><div class="section-header"><h3>📝 Execution Log</h3><button class="btn-small" onclick="clearLog()">Clear</button></div><div id="logContainer" class="log-container"><div class="log-entry log-info">System ready, waiting for task input...</div></div></div></section>
                     <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                 </div>
             </section>
@@ -90,6 +89,6 @@
             <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Cancel</button><button id="confirmTeamDeleteButton" class="btn-danger compact" type="button" onclick="confirmTeamDelete()" disabled>Delete team</button></div>
         </section>
     </div>
-    <script src="/static/js/app.js?v=13"></script>
+    <script src="/static/js/app.js?v=11"></script>
 </body>
 </html>

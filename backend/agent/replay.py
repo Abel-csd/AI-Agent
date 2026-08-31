@@ -38,7 +38,6 @@ class ReplayEngine:
         executor,
         notify_fn: Callable[[str, dict], Awaitable[None]],
         is_cancelled_fn: Callable[[], bool],
-        capture_screenshot: Callable[[int, int], Awaitable[str]] = take_screenshot,
     ):
         """
         Parameters
@@ -52,7 +51,6 @@ class ReplayEngine:
         self.executor = executor
         self._notify = notify_fn
         self._is_cancelled = is_cancelled_fn
-        self._capture_screenshot = capture_screenshot
 
     # ──────────── Cache lookup ────────────
 
@@ -194,7 +192,7 @@ class ReplayEngine:
             result = await self.executor.execute(action)
 
             await asyncio.sleep(1.0)
-            screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+            screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
             last_screenshot_b64 = screenshot_b64
 
             reason = step.get("reason", "") or result["detail"]

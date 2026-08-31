@@ -12,9 +12,6 @@ let selectedTeamId = "shared";
 let editingTestCase = null;
 let deletingTestCase = null;
 let deletingTeam = null;
-let workers = [];
-let activeWorkerIds = new Set();
-let workerRefreshTimer = null;
 
 function setMode(mode) {
     currentMode = mode;
@@ -43,8 +40,6 @@ const taskTeamSelect = $("#taskTeamSelect");
 const teamsList = $("#teamsList");
 const teamTasksList = $("#teamTasksList");
 const reportsList = $("#reportsList");
-const machineTargetList = $("#machineTargetList");
-const machineScreenGrid = $("#machineScreenGrid");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
@@ -152,11 +147,6 @@ function handleServerMessage(msg) {
             loadTeams();
             break;
 
-        case "parallel_task_started":
-            activeWorkerIds = new Set(data.worker_ids || []);
-            renderMachineScreens();
-            break;
-
         case "pong":
             break;
 
@@ -211,12 +201,6 @@ function handleStepUpdate(data) {
 }
 
 function handleComplete(data) {
-    if (data.worker_id) activeWorkerIds.delete(data.worker_id);
-    if (activeWorkerIds.size > 0) {
-        addLog(`Machine ${data.worker_id} finished; ${activeWorkerIds.size} still running`, "info");
-        renderMachineScreens();
-        return;
-    }
     isRunning = false;
     btnRun.disabled = false;
     btnStop.disabled = true;
@@ -236,7 +220,8 @@ function handleComplete(data) {
 }
 
 function handleFinalResult(data) {
-    if (!data.worker_id && isRunning) handleComplete(data);
+    if (!isRunning) return; // Already handled via complete
+    handleComplete(data);
 }
 
 // ════════════════════════ UI Updates ════════════════════════
@@ -313,68 +298,15 @@ function addStepCard(data) {
 }
 
 function startStream() {
-    renderMachineScreens();
-    if (workerRefreshTimer) clearInterval(workerRefreshTimer);
-    workerRefreshTimer = setInterval(() => {
-        if (activeWorkerIds.size) renderMachineScreens();
-    }, 750);
+    screenshotPlaceholder.style.display = "none";
+    liveStreamImg.style.display = "block";
+    liveStreamImg.src = "/stream?t=" + Date.now(); // unique URL forces a fresh connection
 }
 
 function stopStream() {
-    if (workerRefreshTimer) {
-        clearInterval(workerRefreshTimer);
-        workerRefreshTimer = null;
-    }
-    machineScreenGrid.hidden = true;
-    machineScreenGrid.innerHTML = "";
+    liveStreamImg.src = ""; // disconnect from the MJPEG stream
+    liveStreamImg.style.display = "none";
     screenshotPlaceholder.style.display = "flex";
-}
-
-async function loadWorkers() {
-    try {
-        const response = await fetch("/api/workers");
-        const data = await response.json();
-        workers = data.workers || [];
-        renderWorkerTargets();
-        if (activeWorkerIds.size) renderMachineScreens();
-    } catch (error) {
-        machineTargetList.innerHTML = '<p class="empty-hint">Unable to load machines</p>';
-    }
-}
-
-function renderWorkerTargets() {
-    const selected = new Set([...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value));
-    if (!workers.length) {
-        machineTargetList.innerHTML = '<p class="empty-hint">No remote machines connected</p>';
-        return;
-    }
-    machineTargetList.innerHTML = workers.map((worker) => `
-        <label class="machine-target-item"><input type="checkbox" value="${escapeAttr(worker.worker_id)}" ${selected.has(worker.worker_id) ? "checked" : ""}>
-        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></label>`).join("");
-}
-
-function selectedWorkerIds() {
-    return [...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value);
-}
-
-function renderMachineScreens() {
-    const screenWorkers = workers.filter((worker) => activeWorkerIds.has(worker.worker_id));
-    if (!screenWorkers.length) return;
-    screenshotPlaceholder.style.display = "none";
-    machineScreenGrid.hidden = false;
-    const visibleWorkerIds = screenWorkers.map((worker) => worker.worker_id).join("|");
-    if (machineScreenGrid.dataset.workerIds !== visibleWorkerIds) {
-        machineScreenGrid.dataset.workerIds = visibleWorkerIds;
-        machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
-        machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
-            <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} live screen"></article>`).join("");
-    }
-    const frameTime = Date.now();
-    screenWorkers.forEach((worker) => {
-        const image = machineScreenGrid.querySelector(`[data-worker-id="${CSS.escape(worker.worker_id)}"]`);
-        if (image) image.src = `/api/workers/${encodeURIComponent(worker.worker_id)}/frame?t=${frameTime}`;
-    });
 }
 
 function resetUI() {
@@ -450,12 +382,6 @@ function startTask() {
         addLog("❌ Not connected to server", "error");
         return;
     }
-    const targetWorkerIds = selectedWorkerIds();
-    if (!targetWorkerIds.length) {
-        addLog("Select at least one remote machine", "warning");
-        return;
-    }
-
     isRunning = true;
     btnRun.disabled = true;
     btnStop.disabled = false;
@@ -472,14 +398,13 @@ function startTask() {
             team_id: taskTeamSelect.value || selectedTeamId,
             max_iterations: parseInt(maxIterations.value) || 30,
             mode: currentMode,
-            target_worker_ids: targetWorkerIds,
         })
     );
 }
 
 function stopTask() {
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "stop_task", target_worker_ids: [...activeWorkerIds] }));
+        ws.send(JSON.stringify({ action: "stop_task" }));
     }
     addLog("⚠️ Requesting task stop...", "warning");
     setStatus("running", "Cancelling...");
@@ -544,7 +469,7 @@ function navigateTo(view) {
     history.replaceState(null, "", `#${target}`);
     if (target === "teams") loadTeams();
     if (target === "reports") loadReports();
-    if (target === "agent") { loadSavedTasks(); loadWorkers(); }
+    if (target === "agent") loadSavedTasks();
 }
 
 // ════════════════════════ Teams ════════════════════════
@@ -902,7 +827,7 @@ async function openReport(reportId) {
         const report = data.report;
         const team = teams.find((item) => item.team_id === report.team_id);
         document.getElementById("reportDetailTitle").textContent = report.task_description;
-        document.getElementById("reportDetailMeta").textContent = `${team?.name || "Unknown team"} · ${report.worker_id || "Local controller"} · ${report.status} · ${formatDate(report.created_at)} · ${report.mode}`;
+        document.getElementById("reportDetailMeta").textContent = `${team?.name || "Unknown team"} · ${report.status} · ${formatDate(report.created_at)} · ${report.mode}`;
         document.getElementById("reportDetailMessage").textContent = report.message || "No completion message was recorded.";
         renderReportLogs(report.logs || []);
         detail.scrollIntoView({ behavior: "smooth", block: "nearest" });

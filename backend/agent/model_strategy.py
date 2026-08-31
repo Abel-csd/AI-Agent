@@ -12,7 +12,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from types import SimpleNamespace
-from typing import Awaitable, Callable
+from typing import Callable
 
 from backend.config import settings
 from backend.agent.client import create_openai_client
@@ -83,7 +83,6 @@ class ModelStrategy(ABC):
         max_retries: int,
         notify_fn: Callable,
         is_cancelled_fn: Callable,
-        capture_screenshot: Callable[[int, int], Awaitable[str]],
     ) -> tuple:
         """
         Full action extraction → execution → screenshot pipeline.
@@ -163,7 +162,7 @@ class CUAStrategy(ModelStrategy):
 
     async def run_computer_call(
         self, computer_call, executor, step_index, action_reason,
-        max_retries, notify_fn, is_cancelled_fn, capture_screenshot,
+        max_retries, notify_fn, is_cancelled_fn,
     ):
         action = computer_call.action
         action_desc = describe_action(action)
@@ -179,7 +178,7 @@ class CUAStrategy(ModelStrategy):
             action_result = await executor.execute(action)
             if action.type != "wait":
                 await asyncio.sleep(1.0)
-            screenshot_b64 = await capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+            screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
 
             await notify_fn("step", {
                 "step_index": step_index,
@@ -256,7 +255,7 @@ class GPT54Strategy(ModelStrategy):
 
     async def run_computer_call(
         self, computer_call, executor, step_index, action_reason,
-        max_retries, notify_fn, is_cancelled_fn, capture_screenshot,
+        max_retries, notify_fn, is_cancelled_fn,
     ):
         if is_cancelled_fn():
             return None, "", SimpleNamespace(type="screenshot"), action_reason
@@ -285,7 +284,7 @@ class GPT54Strategy(ModelStrategy):
             action_result = {"success": True, "action_type": "screenshot", "detail": "screenshot"}
 
         await asyncio.sleep(1.0)
-        screenshot_b64 = await capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+        screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
 
         await notify_fn("step", {
             "step_index": step_index,

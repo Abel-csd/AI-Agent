@@ -26,7 +26,6 @@ from backend.config import settings
 from backend.agent.action_library import ActionExecutor
 from backend.agent.client import create_openai_client
 from backend.agent.screenshot import get_primary_monitor_info
-from backend.agent.screenshot import take_screenshot
 from backend.agent.replay import ReplayEngine
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
@@ -54,7 +53,6 @@ class ComputerUseAgent:
         self,
         on_status: Optional[Callable[[dict], Awaitable[None]]] = None,
         mode: str = None,
-        desktop_session=None,
     ):
         """
         Parameters
@@ -70,18 +68,14 @@ class ComputerUseAgent:
         # Dedicated GPT-5.4 client for lightweight verification (replay + analysis).
         # Always uses GPT54_API_VERSION so it works regardless of the main model mode.
         self._verify_client = create_openai_client(api_version=settings.GPT54_API_VERSION)
-        self._desktop_session = desktop_session
-        self._monitor_info = get_primary_monitor_info() if desktop_session is None else None
-        self.executor = desktop_session or ActionExecutor(
+        self._monitor_info = get_primary_monitor_info()
+        self.executor = ActionExecutor(
             display_width=settings.DISPLAY_WIDTH,
             display_height=settings.DISPLAY_HEIGHT,
             monitor_left=self._monitor_info["left"],
             monitor_top=self._monitor_info["top"],
             monitor_width=self._monitor_info["width"],
             monitor_height=self._monitor_info["height"],
-        )
-        self._capture_screenshot = (
-            desktop_session.capture_screenshot if desktop_session else take_screenshot
         )
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
@@ -90,14 +84,12 @@ class ComputerUseAgent:
             executor=self.executor,
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
-            capture_screenshot=self._capture_screenshot,
         )
-        if self._monitor_info:
-            logger.info(
-                f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
-                f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
-                f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
-            )
+        logger.info(
+            f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
+            f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
+            f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
+        )
 
     # ──────────── Cancel task ────────────
 
@@ -186,9 +178,7 @@ class ComputerUseAgent:
 
             # ── Phase 4: Planning — initial screenshot + first AI call ──
             await notify("status", {"status": "planning"})
-            response, _ = await run_planning_phase(
-                ctx, notify, self.strategy, self._capture_screenshot,
-            )
+            response, _ = await run_planning_phase(ctx, notify, self.strategy)
 
             if self._cancelled:
                 await cost_tracker.emit_grand_total(notify)
@@ -211,7 +201,6 @@ class ComputerUseAgent:
                 ctx, notify, self.client, self.executor,
                 self.strategy, cost_tracker, response,
                 is_cancelled_fn=lambda: self._cancelled,
-                capture_screenshot=self._capture_screenshot,
             )
             if cancelled:
                 return await _cancelled_return()

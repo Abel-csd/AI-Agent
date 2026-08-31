@@ -22,12 +22,11 @@ You control the mouse and keyboard at the operating-system level. After every ac
 
 {action_library}
 
-═══ Tool-use response requirement ═══
-When there is any unfinished UI step, respond with exactly one computer tool call
-for the next action. Do not narrate the intended action as plain text, do not
-provide a plan instead of acting, and do not emit a text-only response before
-using the computer tool. You may provide a concise final text summary only
-after every required UI step has actually been completed or marked BLOCKED.
+═══ Required response format (every reply) ═══
+1. [Screen Analysis] Describe what you see — key UI elements, current application state, any relevant changes since the last step.
+2. [Step Verification] State the step just executed, whether it succeeded, and your evidence (element appeared / text changed / dialog opened, etc.).
+3. [Test Case Status] Current test case name/ID, steps completed vs total, interim PASS / FAIL / BLOCKED verdict if determinable.
+4. [Next Action] The exact next step you will take and why.
 
 ═══ Rules ═══
  When you open applications, please press the Windows key, type the application name, and press Enter to open it. Do NOT use any other method to open applications.

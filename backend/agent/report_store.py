@@ -42,7 +42,6 @@ def save_report(
     total_cost_usd: float,
     duration_seconds: float,
     mode: str | None,
-    worker_id: str | None = None,
     status: str | None = None,
     logs: list[dict] | None = None,
 ) -> dict:
@@ -57,7 +56,6 @@ def save_report(
         "total_cost_usd": round(float(total_cost_usd or 0), 6),
         "duration_seconds": round(duration_seconds, 2),
         "mode": mode or "cua",
-        "worker_id": worker_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "logs": logs or [],
     }
