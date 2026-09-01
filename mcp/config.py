@@ -12,7 +12,7 @@ load_dotenv()
 class Settings:
     # ────────── Server ──────────
     HOST: str = os.getenv("HOST", "0.0.0.0")
-    PORT: int = int(os.getenv("PORT", "8000"))
+    PORT: int = int(os.getenv("PORT", "8080"))
 
    # ────────── Screen & Environment ──────────
     # Screenshot size sent to the model (actual screen will be scaled to this size)
@@ -22,7 +22,7 @@ class Settings:
 
     # ===== 环境变量配置 =====
     AGENT_ID = os.getenv("AGENT_ID", socket.gethostname())
-    AGENT_PORT = int(os.getenv("AGENT_PORT", "9001"))
-    CONTROL_URL = os.getenv("CONTROL_URL", "http://127.0.0.1:8000")
+    AGENT_PORT = int(os.getenv("AGENT_PORT", "8080"))
+    CONTROL_URL = os.getenv("CONTROL_URL", "http://10.18.0.121:8000")
 
 settings = Settings()

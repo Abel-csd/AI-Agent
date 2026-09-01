@@ -20,12 +20,11 @@ Supporting concerns:
 
 import asyncio
 import logging
+import httpx
 from typing import Optional, Callable, Awaitable
 
 from backend.config import settings
-from backend.agent.action_library import ActionExecutor
 from backend.agent.client import create_openai_client
-from backend.agent.screenshot import get_primary_monitor_info
 from backend.agent.replay import ReplayEngine
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
@@ -34,8 +33,40 @@ from backend.agent.phase_cache import run_cache_phase
 from backend.agent.phase_analysis import run_analysis_phase
 from backend.agent.phase_planning import run_planning_phase
 from backend.agent.phase_execution import run_execution_phase
+from backend.agent.action_serializer import action_to_dict, describe_action
 
 logger = logging.getLogger(__name__)
+
+
+class RemoteActionExecutor:
+    """Execute actions through the selected MCP service."""
+
+    def __init__(self, base_url: str, user_id: str):
+        self.base_url = base_url
+        self.user_id = user_id
+
+    async def execute(self, action) -> dict:
+        action_type = getattr(action, "type", "unknown")
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post(
+                    f"{self.base_url}/run_action",
+                    params={"user_id": self.user_id},
+                    json=action_to_dict(action),
+                )
+                response.raise_for_status()
+                payload = response.json()
+        except (httpx.HTTPError, ValueError) as error:
+            return {"success": False, "action_type": action_type, "detail": str(error)}
+
+        if isinstance(payload, dict) and payload.get("success") and isinstance(payload.get("data"), dict):
+            return payload["data"]
+        return {
+            "success": False,
+            "action_type": action_type,
+            "detail": payload.get("message", "Invalid agent response") if isinstance(payload, dict) else "Invalid agent response",
+        }
+
 
 
 # ──────────────────────── Core Agent ────────────────────────
@@ -51,6 +82,9 @@ class ComputerUseAgent:
 
     def __init__(
         self,
+        agent_host: str,
+        agent_port: int,
+        user_id: str,
         on_status: Optional[Callable[[dict], Awaitable[None]]] = None,
         mode: str = None,
     ):
@@ -68,15 +102,9 @@ class ComputerUseAgent:
         # Dedicated GPT-5.4 client for lightweight verification (replay + analysis).
         # Always uses GPT54_API_VERSION so it works regardless of the main model mode.
         self._verify_client = create_openai_client(api_version=settings.GPT54_API_VERSION)
-        self._monitor_info = get_primary_monitor_info()
-        self.executor = ActionExecutor(
-            display_width=settings.DISPLAY_WIDTH,
-            display_height=settings.DISPLAY_HEIGHT,
-            monitor_left=self._monitor_info["left"],
-            monitor_top=self._monitor_info["top"],
-            monitor_width=self._monitor_info["width"],
-            monitor_height=self._monitor_info["height"],
-        )
+        self._agent_base_url = f"http://{agent_host}:{agent_port}"
+        self._user_id = user_id
+        self.executor = RemoteActionExecutor(self._agent_base_url, self._user_id)
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
         self.replay = ReplayEngine(
@@ -84,11 +112,6 @@ class ComputerUseAgent:
             executor=self.executor,
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
-        )
-        logger.info(
-            f"Primary monitor: offset=({self._monitor_info['left']}, {self._monitor_info['top']}), "
-            f"actual resolution={self._monitor_info['width']}x{self._monitor_info['height']}, "
-            f"model size={settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}"
         )
 
     # ──────────── Cancel task ────────────
@@ -109,6 +132,23 @@ class ComputerUseAgent:
             await self.on_status({"type": msg_type, "data": data})
         except Exception:
             pass
+
+    async def _take_screenshot(self) -> str:
+        """Fetch a screenshot from the selected, occupied Action Agent."""
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                response = await client.get(
+                    f"{self._agent_base_url}/screenshot",
+                    params={"user_id": self._user_id},
+                )
+                response.raise_for_status()
+                screenshot = response.json().get("screenshot")
+        except (httpx.HTTPError, ValueError) as error:
+            raise RuntimeError(f"Failed to get screenshot from selected agent: {error}") from error
+
+        if not isinstance(screenshot, str) or not screenshot:
+            raise RuntimeError("Selected agent returned an empty screenshot")
+        return screenshot
 
     # ──────────── Main execution entry ────────────
 
@@ -178,7 +218,9 @@ class ComputerUseAgent:
 
             # ── Phase 4: Planning — initial screenshot + first AI call ──
             await notify("status", {"status": "planning"})
-            response, _ = await run_planning_phase(ctx, notify, self.strategy)
+            response, _ = await run_planning_phase(
+                ctx, notify, self.strategy, self._take_screenshot,
+            )
 
             if self._cancelled:
                 await cost_tracker.emit_grand_total(notify)

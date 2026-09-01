@@ -5,7 +5,10 @@
 // ════════════════════════ Global State ════════════════════════
 let ws = null;
 let isRunning = false;
+let isStarting = false;
 let currentStepCount = 0;
+let selectedAgentId = null;
+let registeredAgents = new Map();
 let currentMode = "cua"; // "cua" | "gpt54"
 let teams = [];
 let selectedTeamId = "shared";
@@ -40,6 +43,7 @@ const taskTeamSelect = $("#taskTeamSelect");
 const teamsList = $("#teamsList");
 const teamTasksList = $("#teamTasksList");
 const reportsList = $("#reportsList");
+const agentsList = $("#agentsList");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
@@ -371,10 +375,16 @@ function initLogResizer() {
 }
 
 // ════════════════════════ Task Operations ════════════════════════
-function startTask() {
+async function startTask() {
     const task = taskInput.value.trim();
     if (!task) {
         addLog("⚠️ Please enter a task description", "warning");
+        return;
+    }
+
+    const selectedAgent = registeredAgents.get(selectedAgentId);
+    if (!selectedAgent) {
+        addLog("⚠️ Please select a registered agent and occupy it before starting", "warning");
         return;
     }
 
@@ -382,6 +392,36 @@ function startTask() {
         addLog("❌ Not connected to server", "error");
         return;
     }
+
+    const ip = selectedAgent.ip ?? selectedAgent.host;
+    const port = Number(selectedAgent.port);
+    const userId = getClientUserId();
+    if (!ip || !Number.isInteger(port) || port < 1 || port > 65535 || !userId) {
+        addLog("⚠️ Please occupy the selected agent before starting", "warning");
+        return;
+    }
+
+    isStarting = true;
+    btnRun.disabled = true;
+    try {
+        const response = await fetch(
+            `http://${ip}:${port}/status?user_id=${encodeURIComponent(userId)}`,
+            { cache: "no-store" }
+        );
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.detail || `HTTP ${response.status}`);
+        }
+    } catch (error) {
+        addLog(`⚠️ The selected agent is not occupied by this session: ${error.message}`, "warning");
+        return;
+    } finally {
+        isStarting = false;
+        if (!isRunning) {
+            btnRun.disabled = false;
+        }
+    }
+
     isRunning = true;
     btnRun.disabled = true;
     btnStop.disabled = false;
@@ -398,6 +438,8 @@ function startTask() {
             team_id: taskTeamSelect.value || selectedTeamId,
             max_iterations: parseInt(maxIterations.value) || 30,
             mode: currentMode,
+            agent: { host: ip, port: port },
+            user_id: userId,
         })
     );
 }
@@ -409,6 +451,124 @@ function stopTask() {
     addLog("⚠️ Requesting task stop...", "warning");
     setStatus("running", "Cancelling...");
     // UI state will be updated after receiving complete/status message from backend
+}
+
+// ════════════════════════ Registered Agents ════════════════════════
+async function loadAgents() {
+    agentsList.innerHTML = '<p class="empty-hint">Loading agents...</p>';
+
+    try {
+        const response = await fetch("/api/agents", { cache: "no-store" });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const data = await response.json();
+        renderAgents(data.agents);
+    } catch (error) {
+        console.error("Failed to load registered agents:", error);
+        agentsList.innerHTML = '<p class="empty-hint agent-list-error">Unable to load agents</p>';
+    }
+}
+
+function renderAgents(agents) {
+    agentsList.replaceChildren();
+    registeredAgents = new Map(
+        (Array.isArray(agents) ? agents : []).map((agent) => [agent.agent_id, agent])
+    );
+
+    if (!Array.isArray(agents) || agents.length === 0) {
+        selectedAgentId = null;
+        agentsList.innerHTML = '<p class="empty-hint">No registered agents</p>';
+        return;
+    }
+
+    if (!agents.some((agent) => agent.agent_id === selectedAgentId)) {
+        selectedAgentId = null;
+    }
+
+    agents.forEach((agent) => {
+        const item = document.createElement("div");
+        item.className = "agent-item";
+        item.dataset.agentId = agent.agent_id;
+        item.classList.toggle("is-selected", agent.agent_id === selectedAgentId);
+
+        const heading = document.createElement("button");
+        heading.type = "button";
+        heading.className = "agent-heading";
+        heading.setAttribute("aria-pressed", String(agent.agent_id === selectedAgentId));
+        heading.addEventListener("click", () => selectAgent(agent.agent_id));
+
+        const name = document.createElement("span");
+        name.className = "agent-name";
+        name.textContent = agent.meta?.hostname || agent.agent_id;
+
+        const actions = document.createElement("div");
+        actions.className = "agent-actions";
+
+        const occupyButton = document.createElement("button");
+        occupyButton.type = "button";
+        occupyButton.className = "agent-action agent-occupy";
+        occupyButton.textContent = "occupy";
+        occupyButton.addEventListener("click", () => controlAgent(agent, "occupy", item));
+
+        const releaseButton = document.createElement("button");
+        releaseButton.type = "button";
+        releaseButton.className = "agent-action agent-release";
+        releaseButton.textContent = "release";
+        releaseButton.addEventListener("click", () => controlAgent(agent, "release", item));
+
+        heading.appendChild(name);
+        actions.append(occupyButton, releaseButton);
+        item.append(heading, actions);
+        agentsList.appendChild(item);
+    });
+}
+
+function selectAgent(agentId) {
+    selectedAgentId = agentId;
+    agentsList.querySelectorAll(".agent-item").forEach((item) => {
+        const isSelected = item.dataset.agentId === selectedAgentId;
+        item.classList.toggle("is-selected", isSelected);
+        item.querySelector(".agent-heading")?.setAttribute("aria-pressed", String(isSelected));
+    });
+}
+
+async function controlAgent(agent, action, item) {
+    const buttons = item.querySelectorAll(".agent-action");
+    buttons.forEach((button) => { button.disabled = true; });
+
+    try {
+        const ip = agent.ip ?? agent.host;
+        const port = Number(agent.port);
+        if (!ip || !Number.isInteger(port) || port < 1 || port > 65535) {
+            throw new Error("Agent IP or port is invalid");
+        }
+
+        const clientUserId = getClientUserId(action === "occupy");
+        if (!clientUserId) {
+            throw new Error("Please occupy a machine before releasing it");
+        }
+
+        const endpoint = `http://${ip}:${port}/${action}`;
+        const response = await fetch(`${endpoint}?user_id=${encodeURIComponent(clientUserId)}`, {
+            method: "POST",
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            throw new Error(data.detail || `HTTP ${response.status}`);
+        }
+
+        if (action === "occupy") {
+            selectAgent(agent.agent_id);
+            addLog(`已占用机器：${agent.meta?.hostname || agent.agent_id}`, "success");
+        } else {
+            addLog(`已释放机器：${agent.meta?.hostname || agent.agent_id}`, "success");
+        }
+    } catch (error) {
+        addLog(`${action === "occupy" ? "占用" : "释放"}机器失败：${error.message}`, "error");
+    } finally {
+        buttons.forEach((button) => { button.disabled = false; });
+    }
 }
 
 // ════════════════════════ Saved Tasks ════════════════════════
@@ -863,6 +1023,16 @@ function renderReportLogs(logs) {
 }
 
 // ════════════════════════ Utility Functions ════════════════════════
+function getClientUserId(createIfMissing = false) {
+    const storageKey = "agentClientUserId";
+    let userId = sessionStorage.getItem(storageKey);
+    if (!userId && createIfMissing) {
+        userId = globalThis.crypto?.randomUUID?.() || `web-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        sessionStorage.setItem(storageKey, userId);
+    }
+    return userId;
+}
+
 function escapeHtml(str) {
     const div = document.createElement("div");
     div.textContent = str;
@@ -906,6 +1076,7 @@ function formatLogTime(isoStr) {
 // ════════════════════════ Initialization ════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
     connectWebSocket();
+    loadAgents();
     loadTeams();
     loadReports();
     initLogResizer();

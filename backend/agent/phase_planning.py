@@ -6,10 +6,9 @@ Returns (response, screenshot_b64) for the execution phase to continue from.
 """
 
 import logging
-from typing import Callable
+from typing import Awaitable, Callable
 
 from backend.config import settings
-from backend.agent.screenshot import take_screenshot
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.model_strategy import ModelStrategy
 
@@ -75,6 +74,7 @@ async def run_planning_phase(
     ctx: ExecutionContext,
     notify_fn: Callable,
     strategy: ModelStrategy,
+    take_screenshot_fn: Callable[[], Awaitable[str]],
 ) -> tuple[object, str]:
     """
     Capture the initial screenshot, build the context prompt, and submit the
@@ -89,7 +89,7 @@ async def run_planning_phase(
     if ctx.resume_screenshot_b64:
         screenshot_b64 = ctx.resume_screenshot_b64
     else:
-        screenshot_b64 = await take_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+        screenshot_b64 = await take_screenshot_fn()
     await notify_fn("screenshot", {"screenshot": screenshot_b64, "phase": "initial"})
 
     task_context, resume_log_lines = build_task_context(ctx)

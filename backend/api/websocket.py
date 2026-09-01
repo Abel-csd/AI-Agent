@@ -83,6 +83,23 @@ async def websocket_endpoint(ws: WebSocket):
                 if not task_text:
                     await ws.send_json({"type": "error", "data": {"message": "Task description cannot be empty"}})
                     continue
+
+                target_agent = msg.get("agent")
+                user_id = msg.get("user_id")
+                if (
+                    not isinstance(target_agent, dict)
+                    or not isinstance(target_agent.get("host"), str)
+                    or not target_agent["host"].strip()
+                    or not isinstance(target_agent.get("port"), int)
+                    or isinstance(target_agent["port"], bool)
+                    or not 1 <= target_agent["port"] <= 65535
+                    or not isinstance(user_id, str)
+                    or not user_id.strip()
+                ):
+                    await ws.send_json({"type": "error", "data": {"message": "Select and occupy an agent before starting a task"}})
+                    continue
+
+
                 team_id = msg.get("team_id") or DEFAULT_TEAM_ID
                 if not team_exists(team_id):
                     await ws.send_json({"type": "error", "data": {"message": "Selected team no longer exists"}})
@@ -97,7 +114,11 @@ async def websocket_endpoint(ws: WebSocket):
                     except Exception:
                         pass
 
-                agent = ComputerUseAgent(on_status=on_status, mode=msg.get("mode"))
+                agent = ComputerUseAgent(
+                    agent_host=target_agent["host"].strip(),
+                    agent_port=target_agent["port"],
+                    user_id=user_id.strip(),
+                    on_status=on_status, mode=msg.get("mode"))
                 current_agent = agent
 
                 async def run_agent_task(agent_to_run: ComputerUseAgent):

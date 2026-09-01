@@ -51,6 +51,16 @@
                         <div class="sidebar-header"><h2>Run a test case</h2><p class="subtitle">Choose a team before starting.</p></div>
                         <div class="task-input-section">
                             <label for="taskTeamSelect">Team</label><select id="taskTeamSelect" class="model-select"></select>
+                            <!-- Registered Action Agents -->
+                            <section class="agents-section" aria-labelledby="agentsHeading">
+                                <div class="section-header">
+                                    <h3 id="agentsHeading">Registered Agents</h3>
+                                    <button class="btn-small" type="button" onclick="loadAgents()">Refresh</button>
+                                </div>
+                                <div id="agentsList" class="agents-list" aria-live="polite">
+                                    <p class="empty-hint">Loading agents...</p>
+                                </div>
+                            </section>
                             <label for="taskInput">Describe the task you want to complete:</label>
                             <textarea id="taskInput" placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results" rows="4"></textarea>
                             <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="cua">CUA (computer-use-preview)</option><option value="gpt54">GPT-5.4</option></select></div></div>
