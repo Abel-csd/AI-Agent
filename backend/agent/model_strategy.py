@@ -261,10 +261,19 @@ class GPT54Strategy(ModelStrategy):
             return None, "", SimpleNamespace(type="screenshot"), action_reason
 
         actions_batch = getattr(computer_call, "actions", []) or []
-        real_actions = [a for a in actions_batch if a.get("type") != "screenshot"]
+        # Newer OpenAI SDK versions return typed objects such as Screenshot,
+        # Click and Type instead of dictionaries.  Keep compatibility with
+        # both response shapes and never call dict.get() on an SDK object.
+        normalized_actions = [
+            SimpleNamespace(**action) if isinstance(action, dict) else action
+            for action in actions_batch
+        ]
+        real_actions = [
+            action for action in normalized_actions
+            if getattr(action, "type", None) != "screenshot"
+        ]
         if real_actions:
-            _ns_actions = [SimpleNamespace(**a) for a in real_actions]
-            action_desc = " → ".join(describe_action(a) for a in _ns_actions)
+            action_desc = " → ".join(describe_action(action) for action in real_actions)
         else:
             action_desc = "screenshot"
 
@@ -273,7 +282,7 @@ class GPT54Strategy(ModelStrategy):
 
         action_result = None
         last_action = SimpleNamespace(type="screenshot")
-        for _a in (SimpleNamespace(**a) for a in actions_batch if a.get("type") != "screenshot"):
+        for _a in real_actions:
             _res = await executor.execute(_a)
             if _a.type != "wait":
                 await asyncio.sleep(0.5)
