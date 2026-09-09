@@ -32,7 +32,7 @@ async def run_cache_phase(
     (False, None)        — no cache hit or partial replay failure; continue with AI.
     """
     await notify_fn("status", {"status": "checking_cache"})
-    cached_steps = await replay_engine.try_replay_cached(ctx.task)
+    cached_steps = await replay_engine.try_replay_cached(ctx.task, ctx.team_id)
 
     if not cached_steps:
         return False, None
@@ -50,7 +50,13 @@ async def run_cache_phase(
             "total_steps": len(cached_steps),
         })
         logger.info("[Replay] All steps replayed and verified successfully")
-        return True, {"success": True, "steps": cached_steps, "message": "Cache replay successful"}
+        return True, {
+            "success": True,
+            "steps": cached_steps,
+            "message": "Cache replay successful",
+            "from_cache": True,
+            "optimized_task": ctx.optimized_task,
+        }
 
     # Replay failed partway — populate resume state so the AI phase can pick up.
     ctx.resume_from_failed_at = replay_result["failed_at"]

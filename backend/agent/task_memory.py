@@ -7,6 +7,7 @@ captured steps remain readable for backwards compatibility and replay.
 import json
 import os
 import hashlib
+import threading
 from datetime import datetime
 from typing import Optional
 from difflib import SequenceMatcher
@@ -17,6 +18,7 @@ MEMORY_FILE = os.path.join(DATA_DIR, "task_memory.json")
 
 # Similarity threshold: treat user input as the same request when similarity to a stored task exceeds this value
 SIMILARITY_THRESHOLD = 0.85
+_MEMORY_LOCK = threading.RLock()
 
 
 def _ensure_data_dir():
@@ -55,7 +57,7 @@ def _task_hash(task_description: str, team_id: str = "") -> str:
 
 # ────────────────────────────── Public Interface ──────────────────────────────
 
-def find_matching_task(user_input: str) -> Optional[dict]:
+def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dict]:
     """
     Search the memory store for a task matching the user input.
     Compares against `task_description` (raw original input) and `optimized_task`
@@ -71,6 +73,8 @@ def find_matching_task(user_input: str) -> Optional[dict]:
     best_score = 0.0
 
     for record in memory:
+        if record.get("team_id", "shared") != team_id or not record.get("steps"):
+            continue
         score = _compute_similarity(user_input, record["task_description"])
         # Also compare against optimized_task if present
         optimized = record.get("optimized_task", "")
@@ -85,6 +89,52 @@ def find_matching_task(user_input: str) -> Optional[dict]:
         return best_match
 
     return None
+
+
+def save_replay_task(
+    task_description: str,
+    optimized_task: str,
+    steps: list[dict],
+    team_id: str,
+) -> dict:
+    """Save replayable steps, updating an exact manual case when it exists."""
+    cleaned_description = task_description.strip()
+    replayable_steps = [
+        step for step in steps
+        if step.get("action_raw") and step.get("action_type") not in {"verify", "screenshot"}
+    ]
+    if not cleaned_description:
+        raise ValueError("Test case description cannot be empty")
+    if not replayable_steps:
+        raise ValueError("This run has no replayable steps")
+
+    with _MEMORY_LOCK:
+        memory = _load_memory()
+        record = next(
+            (
+                item for item in memory
+                if item.get("team_id", "shared") == team_id
+                and item.get("task_description", "").casefold() == cleaned_description.casefold()
+            ),
+            None,
+        )
+        now = datetime.utcnow().isoformat()
+        if record is None:
+            record = {
+                "task_id": _task_hash(cleaned_description, team_id),
+                "task_description": cleaned_description,
+                "team_id": team_id,
+                "created_at": now,
+                "created_manually": False,
+            }
+            memory.append(record)
+
+        record["optimized_task"] = optimized_task.strip()
+        record["steps"] = replayable_steps
+        record["updated_at"] = now
+        record["success_count"] = record.get("success_count", 0) + 1
+        _save_memory(memory)
+        return record
 
 
 def create_manual_test_case(task_description: str, team_id: str) -> dict:

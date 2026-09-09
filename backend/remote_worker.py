@@ -18,6 +18,7 @@ import websockets
 
 from backend.agent.action_library import ActionExecutor
 from backend.agent.screenshot import capture_jpeg_sync, get_primary_monitor_info, take_screenshot
+from backend.agent.webrtc import WorkerWebRTCManager
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -31,6 +32,9 @@ class DesktopWorker:
         self.worker_name = os.environ.get("WORKER_NAME", self.worker_id)
         self.display_width = int(os.environ.get("DISPLAY_WIDTH", "1920"))
         self.display_height = int(os.environ.get("DISPLAY_HEIGHT", "1080"))
+        self.webrtc = WorkerWebRTCManager(self.display_width, self.display_height, fps=8)
+        self._jpeg_viewers: set[str] = set()
+        self._frame_task: asyncio.Task | None = None
         monitor = get_primary_monitor_info()
         self.executor = ActionExecutor(
             self.display_width,
@@ -67,6 +71,28 @@ class DesktopWorker:
                 await self._respond(websocket, request_id, True, {"screenshot": screenshot})
             elif command == "stop":
                 await self._respond(websocket, request_id, True)
+            elif command == "webrtc_offer":
+                answer = await self.webrtc.answer(
+                    str(payload["peer_id"]),
+                    payload["offer"],
+                    payload.get("ice_servers"),
+                )
+                await self._respond(websocket, request_id, True, {"answer": answer})
+            elif command == "webrtc_close":
+                await self.webrtc.close(str(payload.get("peer_id", "")))
+                await self._respond(websocket, request_id, True)
+            elif command == "jpeg_start":
+                self._jpeg_viewers.add(str(payload.get("peer_id", "legacy")))
+                if self._frame_task is None or self._frame_task.done():
+                    self._frame_task = asyncio.create_task(self._stream_frames(websocket))
+                await self._respond(websocket, request_id, True)
+            elif command == "jpeg_stop":
+                self._jpeg_viewers.discard(str(payload.get("peer_id", "legacy")))
+                if not self._jpeg_viewers and self._frame_task:
+                    self._frame_task.cancel()
+                    await asyncio.gather(self._frame_task, return_exceptions=True)
+                    self._frame_task = None
+                await self._respond(websocket, request_id, True)
             else:
                 await self._respond(websocket, request_id, False, error=f"Unknown command: {command}")
         except Exception as exc:
@@ -74,13 +100,17 @@ class DesktopWorker:
             await self._respond(websocket, request_id, False, error=str(exc))
 
     async def _stream_frames(self, websocket) -> None:
-        while True:
-            frame = await asyncio.to_thread(capture_jpeg_sync, 65)
+        while self._jpeg_viewers:
+            frame = await asyncio.to_thread(capture_jpeg_sync, 60)
+            if frame is None:
+                logger.warning("Desktop capture failed; retrying JPEG fallback")
+                await asyncio.sleep(0.5)
+                continue
             await websocket.send(json.dumps({
                 "type": "frame",
                 "jpeg_base64": base64.b64encode(frame).decode("ascii"),
             }))
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.12)
 
     async def run(self) -> None:
         if not self.controller_url or not self.token:
@@ -95,16 +125,20 @@ class DesktopWorker:
                         "name": self.worker_name,
                         "display_width": self.display_width,
                         "display_height": self.display_height,
+                        "capabilities": ["webrtc"],
                     }))
-                    frame_task = asyncio.create_task(self._stream_frames(websocket))
                     try:
                         async for raw_message in websocket:
                             message = json.loads(raw_message)
                             if message.get("type") == "command":
                                 await self._handle_command(websocket, message)
                     finally:
-                        frame_task.cancel()
-                        await asyncio.gather(frame_task, return_exceptions=True)
+                        self._jpeg_viewers.clear()
+                        if self._frame_task:
+                            self._frame_task.cancel()
+                            await asyncio.gather(self._frame_task, return_exceptions=True)
+                            self._frame_task = None
+                        await self.webrtc.close_all()
             except Exception as exc:
                 logger.warning("Controller connection lost: %s; retrying", exc)
                 await asyncio.sleep(5)

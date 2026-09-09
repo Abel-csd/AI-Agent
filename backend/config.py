@@ -2,16 +2,41 @@
 Configuration module
 """
 
+import json
 import os
+import logging
 from dotenv import load_dotenv
 
 load_dotenv()
+logger = logging.getLogger(__name__)
+
+
+def _load_ice_servers() -> list[dict]:
+    """Parse browser/worker RTCIceServer entries from a JSON environment variable."""
+    raw = os.getenv("WEBRTC_ICE_SERVERS", "[]")
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, list):
+            raise ValueError("expected a JSON array")
+        return [
+            {
+                "urls": item["urls"],
+                **({"username": str(item["username"])} if item.get("username") is not None else {}),
+                **({"credential": str(item["credential"])} if item.get("credential") is not None else {}),
+            }
+            for item in value
+            if isinstance(item, dict) and item.get("urls")
+        ]
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        logger.warning("Ignoring invalid WEBRTC_ICE_SERVERS: %s", exc)
+        return []
 
 
 class Settings:
     # ────────── Azure OpenAI ──────────
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT", "")
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY", "")
+    STREAM_RESPONSES: bool = os.getenv("STREAM_RESPONSES", "true").lower() not in {"0", "false", "no", "off"}
     CUA_MODEL: str = os.getenv("CUA_MODEL", "computer-use-preview")
     CUA_API_VERSION: str = os.getenv("CUA_API_VERSION", "2024-12-01-preview")
     # Pricing for the CUA model (USD per 1 million tokens)
@@ -110,6 +135,8 @@ class Settings:
     # ────────── Remote desktop workers ──────────
     # Configure a long, random shared secret before exposing the controller.
     WORKER_TOKEN: str = os.getenv("WORKER_TOKEN", "")
+    # JSON array of standard RTCIceServer objects. Empty is sufficient on most LANs.
+    WEBRTC_ICE_SERVERS: list[dict] = _load_ice_servers()
 
 
 settings = Settings()

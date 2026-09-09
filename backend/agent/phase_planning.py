@@ -12,6 +12,7 @@ from backend.config import settings
 from backend.agent.screenshot import take_screenshot
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.model_strategy import ModelStrategy
+from backend.agent.response_stream import create_response
 
 logger = logging.getLogger(__name__)
 
@@ -106,10 +107,12 @@ async def run_planning_phase(
         "📤 Sending initial screenshot + task description, waiting for AI analysis...",
     ]})
 
-    response = await strategy.client.responses.create(
+    response = await create_response(
+        strategy.client,
+        notify_fn,
+        iteration=ctx.iteration_offset + 1,
         model=strategy.model,
         tools=strategy.tool_definitions,
-        tool_choice="required",
         instructions=strategy.system_instructions,
         input=[{
             "role": "user",

@@ -340,7 +340,12 @@ class GPTComputerStrategy(ModelStrategy):
             "📸 Post-execution screenshot captured, sending to AI for next step analysis",
         ]})
 
-        return action_result, screenshot_b64, last_action, effective_reason
+        action_for_storage = (
+            SimpleNamespace(type="batch", actions=real_actions)
+            if real_actions
+            else last_action
+        )
+        return action_result, screenshot_b64, action_for_storage, effective_reason
 
     def screenshot_output(self, screenshot_b64: str) -> dict:
         return {

@@ -17,6 +17,7 @@ class ExecutionContext:
     max_iterations: int
     max_retries: int
     mode: str
+    team_id: str = "shared"
 
     # ── Set by AnalysisPhase ─────────────────────────────────
     optimized_task: str = ""
@@ -31,4 +32,5 @@ class ExecutionContext:
     # ── Accumulated by ExecutionPhase ────────────────────────
     successful_steps: list = field(default_factory=list)
     last_verbal_output: Optional[dict] = None          # final AI text for verify step
+    final_verdict: Optional[str] = None                # COMPLETE / FAIL / BLOCKED
     just_auto_replied: bool = False                    # True after injected "proceed" reply

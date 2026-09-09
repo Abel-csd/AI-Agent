@@ -39,6 +39,12 @@ async def get_workers():
     return {"workers": await worker_registry.list_workers()}
 
 
+@router.get("/api/webrtc/config")
+async def get_webrtc_config():
+    """Return the ICE configuration required by the browser peer."""
+    return {"iceServers": settings.WEBRTC_ICE_SERVERS}
+
+
 @router.get("/api/workers/{worker_id}/frame")
 async def get_worker_frame(worker_id: str):
     """Return the latest JPEG frame sent by one remote worker."""

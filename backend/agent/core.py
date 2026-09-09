@@ -143,6 +143,7 @@ class ComputerUseAgent:
             max_iterations=max_iterations,
             max_retries=max_retries,
             mode=self._mode,
+            team_id=team_id,
             optimized_task=task,
         )
         cost_tracker = CostTracker()
@@ -247,31 +248,43 @@ class ComputerUseAgent:
                         "reason": verify_reason,
                     })
 
-            if ctx.successful_steps:
+            task_succeeded = ctx.final_verdict in {"COMPLETE", "PASS"}
+            verdict_message = {
+                "COMPLETE": "Task execution complete",
+                "PASS": "Task completed with PASS verdict",
+                "FAIL": "Task completed with FAIL verdict",
+                "BLOCKED": "Task stopped with BLOCKED verdict",
+            }.get(ctx.final_verdict, "Task stopped without a final verdict")
+
+            if task_succeeded:
                 await notify("complete", {
                     "success": True,
-                    "message": "Task execution complete",
+                    "message": verdict_message,
                     "total_steps": len(ctx.successful_steps),
                     "total_cost_usd": cost_tracker.total_cost_usd,
                 })
                 return {
                     "success": True,
                     "steps": ctx.successful_steps,
-                    "message": "Task complete",
+                    "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
+                    "from_cache": False,
+                    "optimized_task": ctx.optimized_task,
                 }
             else:
                 await notify("complete", {
                     "success": False,
-                    "message": "No valid steps were executed",
-                    "total_steps": 0,
+                    "message": verdict_message,
+                    "total_steps": len(ctx.successful_steps),
                     "total_cost_usd": cost_tracker.total_cost_usd,
                 })
                 return {
                     "success": False,
-                    "steps": [],
-                    "message": "No steps executed",
+                    "steps": ctx.successful_steps,
+                    "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
+                    "from_cache": False,
+                    "optimized_task": ctx.optimized_task,
                 }
 
         except Exception as e:

@@ -13,12 +13,14 @@ Raises on unrecoverable API errors.
 """
 
 import logging
+import re
 from typing import Awaitable, Callable
 
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
 from backend.agent.model_strategy import ModelStrategy
 from backend.agent.action_serializer import describe_action
+from backend.agent.response_stream import create_response
 
 logger = logging.getLogger(__name__)
 
@@ -141,6 +143,18 @@ def _extract_text_output(response) -> str:
     return " ".join(p.strip() for p in parts if p.strip())
 
 
+def _extract_explicit_verdict(text: str) -> str | None:
+    """Extract an anchored terminal verdict; PASS remains a success alias."""
+    match = re.search(
+        r"(?im)^\s*(?:\*\*)?final[_ ]verdict(?:\*\*)?\s*:\s*(?:\*\*)?(complete|pass|fail|blocked)\b",
+        text,
+    )
+    if not match:
+        return None
+    verdict = match.group(1).upper()
+    return "COMPLETE" if verdict == "PASS" else verdict
+
+
 # ──────────────────────── Text-only response handler ─────────────────
 
 async def _handle_no_computer_call(
@@ -165,78 +179,90 @@ async def _handle_no_computer_call(
         "test case passed", "test passed", "task completed", "task complete",
         "all steps completed", "all steps are complete", "final verdict: pass",
         "final verdict: fail", "final verdict: blocked", "test case failed",
-        "test case blocked",
+        "test case blocked", "successfully completed", "execution completed",
     )
     lower_text = combined_text.lower() if combined_text else ""
-    is_end_of_task = any(p in lower_text for p in end_of_task_phrases)
+    normalized_text = lower_text.strip().rstrip(".!。！").strip()
+    short_completion_replies = {
+        "done",
+        "finished",
+        "complete",
+        "completed",
+        "task done",
+        "all done",
+        "success",
+        "passed",
+    }
+    explicit_verdict = _extract_explicit_verdict(combined_text or "")
+    is_end_of_task = bool(explicit_verdict) or (
+        normalized_text in short_completion_replies
+        or any(p in lower_text for p in end_of_task_phrases)
+    )
 
     if is_end_of_task:
-        if not ctx.just_auto_replied and (combined_text or reasoning_messages):
+        if explicit_verdict:
+            ctx.final_verdict = explicit_verdict
+        elif "fail" in lower_text:
+            ctx.final_verdict = "FAIL"
+        elif "blocked" in lower_text:
+            ctx.final_verdict = "BLOCKED"
+        else:
+            ctx.final_verdict = "COMPLETE"
+        if combined_text or reasoning_messages:
             ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
-        await notify_fn("status", {"status": "ai_done", "message": "AI considers task complete"})
+        await notify_fn("status", {
+            "status": "ai_done",
+            "message": f"AI finished with verdict: {ctx.final_verdict}",
+        })
         return True, None
 
-    confirmation_phrases = ("?", "should i", "shall i", "do you want", "would you like", "proceed")
-    is_asking = combined_text and any(p in lower_text for p in confirmation_phrases)
-
-    if is_asking and iteration < ctx.max_iterations - 1:
-        if not ctx.just_auto_replied and (combined_text or reasoning_messages):
-            ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
+    # Ambiguous text receives one neutral completion check. Never assert that
+    # the task is unfinished: doing so can make the model repeat or modify work
+    # that was already completed.
+    if iteration < ctx.max_iterations - 1 and not ctx.just_auto_replied:
         await notify_fn("ai_message", {"messages": [
-            f"🔄 AI asked for confirmation, auto-replying to proceed: '{combined_text[:120]}'",
+            "🔎 Verifying whether the task is complete before allowing another action...",
         ]})
         try:
-            new_response = await client.responses.create(
+            new_response = await create_response(
+                client,
+                notify_fn,
+                iteration=ctx.iteration_offset + iteration + 2,
                 model=strategy.model,
                 previous_response_id=response_id,
                 tools=strategy.tool_definitions,
-                input=[{
-                    "role": "user",
-                    "content": "Yes, please proceed autonomously. Do not ask for confirmation again.",
-                }],
-                truncation="auto",
-                reasoning=strategy.reasoning_param,
-            )
-        except Exception as e:
-            logger.error(f"Auto-reply API call failed: {e}")
-            await notify_fn("error", {"message": f"Auto-reply failed: {str(e)}"})
-            return True, None
-        ctx.just_auto_replied = True
-        return False, new_response
-
-    # A text-only reply that is not an explicit final verdict is not task
-    # completion. This prevents the model from stopping after saying "Next
-    # Action: click ..." without actually issuing its computer tool call.
-    if iteration < ctx.max_iterations - 1:
-        await notify_fn("ai_message", {"messages": [
-            "⚠️ AI returned text without an action. Requesting the next UI action through the computer tool...",
-        ]})
-        try:
-            return False, await client.responses.create(
-                model=strategy.model,
-                previous_response_id=response_id,
-                tools=strategy.tool_definitions,
-                tool_choice="required",
                 input=[{
                     "role": "user",
                     "content": (
-                        "The task is not complete. Execute the next required UI step now "
-                        "using the computer tool. Do not describe the action as text."
+                        "Review the original task and the current screen. Do not repeat or modify "
+                        "work that is already complete. If every requested step is complete, reply "
+                        "with `FINAL_VERDICT: COMPLETE` and a concise result. A task that was "
+                        "already satisfied before this check is also COMPLETE, never BLOCKED. If "
+                        "the task failed, reply with `FINAL_VERDICT: FAIL`. Use `FINAL_VERDICT: "
+                        "BLOCKED` only when a required step cannot be completed because of a real "
+                        "external blocker or missing required information. Only when a required "
+                        "step is genuinely unfinished should you issue the next computer tool call."
                     ),
                 }],
                 truncation="auto",
                 reasoning=strategy.reasoning_param,
             )
+            ctx.just_auto_replied = True
+            return False, new_response
         except Exception as e:
-            logger.error(f"Computer tool retry API call failed: {e}")
-            await notify_fn("error", {"message": f"Computer tool retry failed: {str(e)}"})
+            logger.error(f"Completion check API call failed: {e}")
+            await notify_fn("error", {"message": f"Completion check failed: {str(e)}"})
             return True, None
 
-    # The model exhausted its action budget without a final verdict.
+    # Repeated ambiguous text or exhausted response budget must not trigger an
+    # action. Stop safely and report the lack of a definitive verdict.
     if not ctx.just_auto_replied and (combined_text or reasoning_messages):
         ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
-    ctx.just_auto_replied = False
-    await notify_fn("status", {"status": "ai_done", "message": "AI stopped without a final computer action"})
+    ctx.final_verdict = "BLOCKED"
+    await notify_fn("status", {
+        "status": "ai_done",
+        "message": "AI stopped safely without a definitive completion verdict",
+    })
     return True, None
 
 
@@ -297,9 +323,28 @@ async def run_execution_phase(
             it for it in response.output
             if hasattr(it, "type") and it.type == "computer_call"
         ]
+        combined_text = _extract_text_output(response)
+        conflicting_verdict = _extract_explicit_verdict(combined_text)
+        if computer_calls and conflicting_verdict:
+            ctx.final_verdict = conflicting_verdict
+            ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
+            await notify_fn("assistant_output", {
+                "text": combined_text,
+                "iteration": iteration + 1,
+            })
+            await notify_fn("status", {
+                "status": "ai_done",
+                "message": f"AI finished with verdict: {ctx.final_verdict}",
+            })
+            logger.warning("Ignoring computer call emitted alongside terminal verdict %s", conflicting_verdict)
+            break
 
         if not computer_calls:
-            combined_text = _extract_text_output(response)
+            if combined_text:
+                await notify_fn("assistant_output", {
+                    "text": combined_text,
+                    "iteration": iteration + 1,
+                })
             should_break, new_response = await _handle_no_computer_call(
                 ctx, notify_fn, client, strategy,
                 response_id, iteration, reasoning_messages, combined_text,
@@ -361,7 +406,10 @@ async def run_execution_phase(
             f"📤 Sending screenshot to AI for analysis (round {iteration + 2})...",
         ]})
         try:
-            response = await client.responses.create(
+            response = await create_response(
+                client,
+                notify_fn,
+                iteration=ctx.iteration_offset + iteration + 2,
                 model=strategy.model,
                 previous_response_id=response_id,
                 tools=strategy.tool_definitions,
@@ -374,4 +422,6 @@ async def run_execution_phase(
             await notify_fn("error", {"message": f"API call failed: {str(e)}"})
             raise
 
+    if ctx.final_verdict is None:
+        ctx.final_verdict = "BLOCKED"
     return False

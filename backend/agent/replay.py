@@ -56,12 +56,12 @@ class ReplayEngine:
 
     # ──────────── Cache lookup ────────────
 
-    async def try_replay_cached(self, task: str) -> Optional[list[dict]]:
+    async def try_replay_cached(self, task: str, team_id: str = "shared") -> Optional[list[dict]]:
         """
         Search the memory store for a cached task matching *task*.
         Returns the step list if found, otherwise ``None``.
         """
-        cached = find_matching_task(task)
+        cached = find_matching_task(task, team_id)
         if not cached:
             return None
 
@@ -190,8 +190,20 @@ class ReplayEngine:
                 completed_steps.append(step)
                 continue
 
-            action = SimpleNamespace(**raw)
-            result = await self.executor.execute(action)
+            if raw.get("type") == "batch":
+                batch_actions = raw.get("actions", [])
+                result = None
+                for raw_action in batch_actions:
+                    result = await self.executor.execute(SimpleNamespace(**raw_action))
+                    if not result["success"]:
+                        break
+                    if raw_action.get("type") != "wait":
+                        await asyncio.sleep(0.5)
+                if result is None:
+                    result = {"success": False, "action_type": "batch", "detail": "Empty action batch"}
+            else:
+                action = SimpleNamespace(**raw)
+                result = await self.executor.execute(action)
 
             await asyncio.sleep(1.0)
             screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)

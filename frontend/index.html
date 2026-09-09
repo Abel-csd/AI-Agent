@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Computer Use Agent</title>
-    <link rel="stylesheet" href="/static/css/style.css" />
+    <link rel="stylesheet" href="/static/css/style.css?v=39" />
 </head>
 <body>
     <div class="app-shell">
@@ -54,12 +54,35 @@
                             <div class="machine-target-section"><div class="section-header"><label>Target machines</label><button class="btn-small" type="button" onclick="loadWorkers()">Refresh</button></div><div id="machineTargetList" class="machine-target-list"><p class="empty-hint">No remote machines connected</p></div></div>
                             <label for="taskInput">Describe the task you want to complete:</label>
                             <textarea id="taskInput" placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results" rows="4"></textarea>
-                            <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="cua">CUA (computer-use-preview)</option><option value="gpt54">GPT-5.4</option><option value="gpt5.6luna">GPT-5.6 Luna</option><option value="gpt5.6terra">GPT-5.6 Terra</option><option value="gpt5.6sol">GPT-5.6 Sol</option><option value="gpt6astra">GPT-6 Astra</option></select></div></div>
+                            <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="gpt5.6terra">GPT-5.6 Terra</option><option value="cua">CUA (computer-use-preview)</option><option value="gpt54">GPT-5.4</option><option value="gpt5.6luna">GPT-5.6 Luna</option><option value="gpt5.6sol">GPT-5.6 Sol</option><option value="gpt6astra">GPT-6 Astra</option></select></div></div>
                             <button id="btnRun" class="btn-primary" onclick="startTask()">▶ Start</button><button id="btnStop" class="btn-danger" onclick="stopTask()" disabled>⏹ Stop</button>
                         </div>
-                        <div class="saved-tasks-section"><div class="section-header"><h3>📋 Team test cases</h3><button class="btn-small" onclick="loadSavedTasks()">Refresh</button></div><div id="savedTasksList" class="saved-tasks-list"><p class="empty-hint">No test cases</p></div></div>
+                        <div class="saved-tasks-section"><div class="section-header"><h3>📋 Team test cases</h3></div><div id="savedTasksList" class="saved-tasks-list"><p class="empty-hint">No test cases</p></div></div>
                     </aside>
-                    <section class="main-content"><div class="status-bar"><span id="statusIndicator" class="status-dot status-idle"></span><span id="statusText">Ready</span><span id="stepCounter" class="step-counter"></span></div><div class="screenshot-area"><div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️ Waiting for remote machine selection...</p><p class="hint">Select one or more connected machines, then start a task</p></div><div id="machineScreenGrid" class="machine-screen-grid" hidden></div><img id="liveStreamImg" class="screenshot-img" style="display:none" alt="Live screen" /></div><div id="logResizeHandle" class="log-resize-handle" title="Drag to resize execution log"></div><div class="log-section"><div class="section-header"><h3>📝 Execution Log</h3><button class="btn-small" onclick="clearLog()">Clear</button></div><div id="logContainer" class="log-container"><div class="log-entry log-info">System ready, waiting for task input...</div></div></div></section>
+                    <section id="agentMainContent" class="main-content machine-panel-collapsed">
+                        <div class="status-bar"><span id="statusIndicator" class="status-dot status-idle"></span><span id="statusText">Ready</span><span id="stepCounter" class="step-counter"></span></div>
+                        <section id="expandedMachinePanel" class="screenshot-area expanded-machine-panel" role="region" aria-label="Remote machine screens" hidden>
+                            <header class="machine-panel-header"><div><strong>Remote machine</strong><small id="manualControlStatus">Live view · View only</small></div><div class="machine-panel-actions"><button id="manualControlButton" class="btn-primary compact" type="button" onclick="toggleManualControl()">Take Control</button><button id="collapseMachinePanel" class="btn-small" type="button" onclick="setMachinePanelExpanded(false)" aria-label="Collapse remote machine view">Collapse</button></div></header>
+                            <div id="expandedMachineMount" class="machine-screen-mount"></div>
+                        </section>
+                        <div id="logResizeHandle" class="log-resize-handle" title="Drag to resize AI conversation" hidden></div>
+                        <div class="log-section">
+                            <div class="section-header"><div><h3>✦ AI Conversation</h3><p class="conversation-subtitle">Reasoning and responses appear as they are generated</p></div><button class="btn-small" onclick="clearLog()">Clear</button></div>
+                            <div class="conversation-layout">
+                                <div id="logContainer" class="log-container conversation-transcript" role="log" aria-live="polite"><div class="conversation-empty"><span>✦</span><p>Ready to work on your next task</p></div></div>
+                                <aside id="compactMachinePanel" class="compact-machine-panel" aria-label="Remote machine preview">
+                                    <header><div><strong>Remote machine</strong><small>Click to expand</small></div><span class="machine-live-indicator" aria-hidden="true"></span></header>
+                                    <div id="compactMachineMount" class="machine-screen-mount">
+                                        <div id="machineScreenViewport" class="machine-screen-viewport" tabindex="0" aria-label="Remote machine control surface">
+                                            <div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️</p><p class="hint">Waiting for a remote machine</p></div>
+                                            <div id="machineScreenGrid" class="machine-screen-grid" hidden></div>
+                                        </div>
+                                    </div>
+                                    <button id="expandMachinePanel" class="machine-expand-trigger" type="button" onclick="setMachinePanelExpanded(true)" aria-controls="expandedMachinePanel" aria-expanded="false" aria-label="Expand remote machine view"></button>
+                                </aside>
+                            </div>
+                        </div>
+                    </section>
                     <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                 </div>
             </section>
@@ -90,6 +113,6 @@
             <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Cancel</button><button id="confirmTeamDeleteButton" class="btn-danger compact" type="button" onclick="confirmTeamDelete()" disabled>Delete team</button></div>
         </section>
     </div>
-    <script src="/static/js/app.js?v=15"></script>
+    <script src="/static/js/app.js?v=40"></script>
 </body>
 </html>

@@ -14,7 +14,35 @@ let deletingTestCase = null;
 let deletingTeam = null;
 let workers = [];
 let activeWorkerIds = new Set();
+let selectedWorkerId = null;
+const workerViewStates = new Map();
+let manualControlWorkerId = null;
+let manualPointerStart = null;
+let manualClickTimer = null;
+let suppressManualClick = false;
+let manualTypeBuffer = "";
+let manualTypeTimer = null;
+let manualMoveInFlight = false;
+let pendingManualMove = null;
 let workerRefreshTimer = null;
+let streamingWorkerId = null;
+let frameRequestController = null;
+let frameStreamGeneration = 0;
+let remotePeerConnection = null;
+let remotePeerId = null;
+let remotePeerTimeout = null;
+let usingFrameFallback = false;
+let webRTCConfiguration = null;
+const framePreviewTabId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+const framePreviewChannel = "BroadcastChannel" in window
+    ? new BroadcastChannel("ai-agent-frame-preview")
+    : null;
+let savedTasksRefreshTimer = null;
+const liveAssistantMessages = new Map();
+const liveThinkingBlocks = new Map();
+let conversationRenderQueue = Promise.resolve();
+let conversationRenderEpoch = 0;
+let activeActivityStream = null;
 
 function setMode(mode) {
     currentMode = mode;
@@ -33,7 +61,6 @@ const btnStop = $("#btnStop");
 const statusIndicator = $("#statusIndicator");
 const statusText = $("#statusText");
 const stepCounter = $("#stepCounter");
-const liveStreamImg = $("#liveStreamImg");
 const screenshotPlaceholder = $("#screenshotPlaceholder");
 const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
@@ -45,6 +72,16 @@ const teamTasksList = $("#teamTasksList");
 const reportsList = $("#reportsList");
 const machineTargetList = $("#machineTargetList");
 const machineScreenGrid = $("#machineScreenGrid");
+const machineScreenViewport = $("#machineScreenViewport");
+const compactMachinePanel = $("#compactMachinePanel");
+const compactMachineMount = $("#compactMachineMount");
+const expandedMachinePanel = $("#expandedMachinePanel");
+const expandedMachineMount = $("#expandedMachineMount");
+const expandMachinePanelButton = $("#expandMachinePanel");
+const collapseMachinePanelButton = $("#collapseMachinePanel");
+const agentMainContent = $("#agentMainContent");
+const manualControlButton = $("#manualControlButton");
+const manualControlStatus = $("#manualControlStatus");
 
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
@@ -56,9 +93,12 @@ function connectWebSocket() {
     ws.onopen = () => {
         addLog("Connected to server", "info");
         setStatus("idle", "Ready");
+        if (!document.getElementById("agentView").hidden && selectedWorkerId) startStream();
     };
 
     ws.onclose = () => {
+        stopRemoteMedia();
+        setManualControlState(null);
         addLog("Disconnected from server, reconnecting in 3 seconds...", "warning");
         setStatus("error", "Disconnected");
         setTimeout(connectWebSocket, 3000);
@@ -97,15 +137,30 @@ function handleServerMessage(msg) {
 
         case "ai_message":
             if (data.messages) {
-                data.messages.forEach((m) => addLog(`🧠 ${m}`, "ai"));
+                enqueueConversationRender(async () => {
+                    for (const message of data.messages) {
+                        await addActivity(message, "ai", data.worker_id);
+                    }
+                });
             }
             break;
 
         case "reasoning":
             if (data.messages) {
-                addLog(`💡 ── AI Reasoning Process (round ${data.iteration || '?'}) ──`, "reasoning");
-                data.messages.forEach((m) => addLog(`   ${m}`, "reasoning"));
+                enqueueConversationRender(() => renderThinking(data));
             }
+            break;
+
+        case "assistant_output":
+            enqueueConversationRender(() => renderAssistantOutput(data));
+            break;
+
+        case "assistant_output_delta":
+            enqueueConversationRender(() => renderAssistantOutputDelta(data));
+            break;
+
+        case "reasoning_delta":
+            enqueueConversationRender(() => renderReasoningDelta(data));
             break;
 
         case "safety_check":
@@ -123,11 +178,14 @@ function handleServerMessage(msg) {
             break;
 
         case "testcase_optimized":
-            addLog("─".repeat(60), "info");
-            addLog("✏️  Test case optimised by AI:", "success");
-            addLog("📋 Optimised version:", "ai");
-            data.optimized.split("\n").forEach((line) => addLog(`   ${line}`, "ai"));
-            addLog("─".repeat(60), "info");
+            enqueueConversationRender(() => {
+                const message = appendConversationMessage("assistant", data.optimized, {
+                    label: "Optimized test case",
+                    workerId: data.worker_id,
+                    stream: true,
+                });
+                return message.streamDone;
+            });
             break;
 
         case "complete":
@@ -139,7 +197,7 @@ function handleServerMessage(msg) {
             break;
 
         case "error":
-            addLog(`❌ Error: ${data.message}`, "error");
+            handleError(data);
             break;
 
         case "tasks_list":
@@ -150,6 +208,62 @@ function handleServerMessage(msg) {
             loadReports();
             loadSavedTasks();
             loadTeams();
+            break;
+
+        case "save_prompt":
+            enqueueConversationRender(() => renderSavePrompt(data));
+            break;
+
+        case "memory_saved":
+            addLog("✅ Test case saved. The next matching run will use Cost Saving replay.", "success");
+            resolveSavePrompt(data.completion_id, "Saved for Cost Saving replay", "saved");
+            loadSavedTasks();
+            break;
+
+        case "memory_discarded":
+            addLog("Test case run was not saved.", "info");
+            resolveSavePrompt(data.completion_id, "Not saved", "discarded");
+            break;
+
+        case "memory_save_error":
+            addLog(`❌ Unable to save test case: ${data.message}`, "error");
+            setInlineSavePromptBusy(data.completion_id, false);
+            break;
+
+        case "manual_control_state":
+            setManualControlState(data.active ? data.worker_id : null);
+            break;
+
+        case "manual_control_error":
+            releaseManualControl();
+            addLog(`Manual control: ${data.message}`, "error");
+            break;
+
+        case "manual_control_result":
+            if (data.input_type === "move") {
+                manualMoveInFlight = false;
+                flushManualMove();
+            }
+            if (data.result && data.result.success === false) {
+                addLog(`Manual input failed: ${data.result.detail}`, "error");
+            }
+            break;
+
+        case "webrtc_answer":
+            applyWebRTCAnswer(data);
+            break;
+
+        case "webrtc_error":
+            if (data.peer_id === remotePeerId) {
+                console.warn("WebRTC unavailable:", data.message);
+                if (data.fallback) requestFrameFallback();
+            }
+            break;
+
+        case "frame_fallback_ready":
+            if (data.peer_id === remotePeerId && data.worker_id === selectedWorkerId) {
+                beginFrameFallback();
+            }
             break;
 
         case "parallel_task_started":
@@ -220,7 +334,8 @@ function handleComplete(data) {
     isRunning = false;
     btnRun.disabled = false;
     btnStop.disabled = true;
-    stopStream();
+    manualControlButton.disabled = !selectedWorkerId;
+    startStream();
 
     if (data.success) {
         setStatus("complete", `Task complete (${data.total_steps} steps)`);
@@ -239,6 +354,39 @@ function handleFinalResult(data) {
     if (!data.worker_id && isRunning) handleComplete(data);
 }
 
+function handleError(data) {
+    addLog(`❌ Error: ${data.message}`, "error");
+    if (data.terminal) {
+        if (data.worker_id) activeWorkerIds.delete(data.worker_id);
+        if (activeWorkerIds.size > 0) {
+            addLog(`Machine ${data.worker_id} failed; ${activeWorkerIds.size} still running`, "error");
+            renderMachineScreens();
+            return;
+        }
+        isRunning = false;
+        activeWorkerIds.clear();
+        btnRun.disabled = false;
+        btnStop.disabled = true;
+        manualControlButton.disabled = !selectedWorkerId;
+        startStream();
+        setStatus("error", data.message || "Task failed");
+        loadReports();
+        return;
+    }
+    if (data.code !== "RUN_REJECTED" || data.action !== "run_task") return;
+
+    isRunning = false;
+    activeWorkerIds.clear();
+    btnRun.disabled = false;
+    btnStop.disabled = true;
+    manualControlButton.disabled = !selectedWorkerId;
+    startStream();
+    setStatus("error", data.message || "Task could not be started");
+    if (String(data.message || "").includes("Target machine is offline")) {
+        loadWorkers();
+    }
+}
+
 // ════════════════════════ UI Updates ════════════════════════
 function setStatus(state, text) {
     statusIndicator.className = `status-dot status-${state}`;
@@ -250,18 +398,372 @@ function updateScreenshot(base64Data) {
     // Individual screenshots from step data are no longer pushed to the display.
 }
 
-function addLog(message, level = "info") {
-    const entry = document.createElement("div");
-    entry.className = `log-entry log-${level}`;
-    const time = new Date().toLocaleTimeString("en-US", { hour12: false });
-    entry.textContent = `[${time}] ${message}`;
-    logContainer.appendChild(entry);
+function enqueueConversationRender(render) {
+    const epoch = conversationRenderEpoch;
+    conversationRenderQueue = conversationRenderQueue
+        .then(() => epoch === conversationRenderEpoch ? render() : undefined)
+        .catch((error) => console.error("Conversation rendering failed:", error));
+    return conversationRenderQueue;
+}
+
+function resetConversationRenderQueue() {
+    conversationRenderEpoch += 1;
+    conversationRenderQueue = Promise.resolve();
+    activeActivityStream?.finish?.();
+    activeActivityStream = null;
+    liveAssistantMessages.clear();
+    liveThinkingBlocks.clear();
+}
+
+function removeConversationEmptyState() {
+    logContainer.querySelector(".conversation-empty")?.remove();
+}
+
+function shouldFollowConversation() {
+    return true;
+}
+
+function followConversation(force = false) {
     logContainer.scrollTop = logContainer.scrollHeight;
 }
 
+function findSavePrompt(completionId) {
+    return logContainer.querySelector(
+        `.cost-saving-card[data-completion-id="${CSS.escape(String(completionId || ""))}"]`
+    );
+}
+
+function setInlineSavePromptBusy(completionId, isBusy) {
+    const card = findSavePrompt(completionId);
+    if (!card) return;
+    card.querySelectorAll("button").forEach((button) => {
+        button.disabled = isBusy;
+    });
+}
+
+function sendSavePromptChoice(completionId, shouldSave) {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+        addLog("❌ Not connected to server", "error");
+        return;
+    }
+    setInlineSavePromptBusy(completionId, true);
+    ws.send(JSON.stringify({
+        action: shouldSave ? "save_completion" : "discard_completion",
+        completion_id: completionId,
+    }));
+}
+
+function resolveSavePrompt(completionId, message, state) {
+    const card = findSavePrompt(completionId);
+    if (!card) return;
+    card.classList.add(`is-${state}`);
+    const actions = card.querySelector(".cost-saving-actions");
+    actions.innerHTML = "";
+    const result = document.createElement("span");
+    result.className = "cost-saving-result";
+    result.textContent = message;
+    actions.appendChild(result);
+    followConversation(true);
+}
+
+function renderSavePrompt(data) {
+    removeConversationEmptyState();
+    const card = document.createElement("section");
+    card.className = "cost-saving-card";
+    card.dataset.completionId = data.completion_id;
+
+    const icon = document.createElement("div");
+    icon.className = "cost-saving-icon";
+    icon.textContent = "✓";
+    const content = document.createElement("div");
+    content.className = "cost-saving-content";
+    const eyebrow = document.createElement("p");
+    eyebrow.className = "cost-saving-eyebrow";
+    eyebrow.textContent = "COST SAVING";
+    const title = document.createElement("h4");
+    title.textContent = "Test case completed successfully";
+    const copy = document.createElement("p");
+    copy.textContent = "Save this successful run? The next matching test case can replay these steps to reduce AI cost. This is optional—you can continue without choosing.";
+    const meta = document.createElement("p");
+    meta.className = "cost-saving-meta";
+    const machine = workerLabel(data.worker_id);
+    meta.textContent = `${data.task_description}\n${machine ? `Machine: ${machine} · ` : ""}${data.step_count} replayable steps`;
+    const actions = document.createElement("div");
+    actions.className = "cost-saving-actions";
+    const discard = document.createElement("button");
+    discard.className = "btn-small";
+    discard.type = "button";
+    discard.textContent = "Don't save";
+    discard.addEventListener("click", () => sendSavePromptChoice(data.completion_id, false));
+    const save = document.createElement("button");
+    save.className = "btn-primary compact";
+    save.type = "button";
+    save.textContent = "Save for Cost Saving";
+    save.addEventListener("click", () => sendSavePromptChoice(data.completion_id, true));
+    actions.append(discard, save);
+    content.append(eyebrow, title, copy, meta, actions);
+    card.append(icon, content);
+    logContainer.appendChild(card);
+    followConversation(true);
+}
+
+function workerLabel(workerId) {
+    if (!workerId) return "";
+    const worker = workers.find((item) => item.worker_id === workerId);
+    return worker ? worker.name : workerId;
+}
+
+function streamKey(data) {
+    return `${data.worker_id || "local"}:${data.iteration || "?"}`;
+}
+
+function streamText(element, text, speed = 9) {
+    const content = String(text || "");
+    if (!content) return Promise.resolve();
+    element.classList.add("is-streaming");
+    let index = 0;
+    let lastFrame = 0;
+    let finished = false;
+    let resolveStream;
+    const chunkSize = Math.max(1, Math.ceil(content.length / 12));
+
+    const streamDone = new Promise((resolve) => {
+        resolveStream = resolve;
+        const writeFrame = (timestamp) => {
+            if (finished) return;
+            if (timestamp - lastFrame < speed) {
+                requestAnimationFrame(writeFrame);
+                return;
+            }
+            const wasFollowing = shouldFollowConversation();
+            element.textContent += content.slice(index, index + chunkSize);
+            index += chunkSize;
+            lastFrame = timestamp;
+            if (wasFollowing) followConversation(true);
+            if (index < content.length) {
+                requestAnimationFrame(writeFrame);
+            } else {
+                finished = true;
+                element.classList.remove("is-streaming");
+                resolve();
+            }
+        };
+        requestAnimationFrame(writeFrame);
+    });
+    streamDone.finish = () => {
+        if (finished) return;
+        finished = true;
+        element.textContent = content;
+        element.classList.remove("is-streaming");
+        followConversation(true);
+        resolveStream();
+    };
+    return streamDone;
+}
+
+function appendConversationMessage(role, text, options = {}) {
+    removeConversationEmptyState();
+    const wasFollowing = shouldFollowConversation();
+    const message = document.createElement("article");
+    message.className = `conversation-message message-${role}`;
+
+    const avatar = document.createElement("div");
+    avatar.className = "conversation-avatar";
+    avatar.textContent = role === "user" ? "You" : "✦";
+
+    const content = document.createElement("div");
+    content.className = "conversation-message-content";
+    const meta = document.createElement("div");
+    meta.className = "conversation-message-meta";
+    const label = document.createElement("strong");
+    label.textContent = options.label || (role === "user" ? "You" : "Assistant");
+    meta.appendChild(label);
+    const machine = workerLabel(options.workerId);
+    if (machine) {
+        const machineTag = document.createElement("span");
+        machineTag.textContent = machine;
+        meta.appendChild(machineTag);
+    }
+    const body = document.createElement("div");
+    body.className = "conversation-message-body";
+    content.append(meta, body);
+    message.append(avatar, content);
+    logContainer.appendChild(message);
+    if (options.stream) {
+        message.streamDone = streamText(body, text);
+    } else {
+        body.textContent = text;
+        message.streamDone = Promise.resolve();
+    }
+    if (wasFollowing) followConversation(true);
+    return message;
+}
+
+function renderThinking(data) {
+    const key = streamKey(data);
+    const streamed = liveThinkingBlocks.get(key);
+    if (streamed) {
+        const body = streamed.querySelector(".thinking-content");
+        const finalText = data.messages.join("\n\n");
+        if (finalText) body.textContent = finalText;
+        body.classList.remove("is-streaming");
+        streamed.streamDone = Promise.resolve();
+        liveThinkingBlocks.delete(key);
+        followConversation(true);
+        return streamed.streamDone;
+    }
+    removeConversationEmptyState();
+    const wasFollowing = shouldFollowConversation();
+    const details = document.createElement("details");
+    details.className = "thinking-block";
+    details.open = true;
+    const summary = document.createElement("summary");
+    const title = document.createElement("span");
+    title.textContent = `Thinking · Round ${data.iteration || "?"}`;
+    const machine = document.createElement("small");
+    machine.textContent = workerLabel(data.worker_id);
+    summary.append(title, machine);
+    const body = document.createElement("div");
+    body.className = "thinking-content";
+    details.append(summary, body);
+    logContainer.appendChild(details);
+    details.streamDone = streamText(body, data.messages.join("\n\n"), 7);
+    if (wasFollowing) followConversation(true);
+    return details.streamDone;
+}
+
+function renderAssistantOutput(data) {
+    const key = streamKey(data);
+    const streamed = liveAssistantMessages.get(key);
+    if (streamed) {
+        const body = streamed.querySelector(".conversation-message-body");
+        if (data.text && body.textContent !== data.text) body.textContent = data.text;
+        body.classList.remove("is-streaming");
+        logContainer.querySelectorAll(".thinking-block[open]").forEach((item) => {
+            item.open = false;
+        });
+        liveAssistantMessages.delete(key);
+        followConversation(true);
+        return Promise.resolve();
+    }
+    const thinkingBlocks = [...logContainer.querySelectorAll(".thinking-block[open]")];
+    const pendingStreams = thinkingBlocks.map((item) => item.streamDone || Promise.resolve());
+    return Promise.all(pendingStreams).then(() => {
+        thinkingBlocks.forEach((item) => {
+            item.open = false;
+        });
+        const message = appendConversationMessage("assistant", data.text, {
+            label: `Assistant · Round ${data.iteration || "?"}`,
+            workerId: data.worker_id,
+            stream: true,
+        });
+        return message.streamDone;
+    });
+}
+
+function renderReasoningDelta(data) {
+    const key = streamKey(data);
+    let details = liveThinkingBlocks.get(key);
+    if (!details) {
+        removeConversationEmptyState();
+        details = document.createElement("details");
+        details.className = "thinking-block";
+        details.open = true;
+        const summary = document.createElement("summary");
+        const title = document.createElement("span");
+        title.textContent = `Thinking · Round ${data.iteration || "?"}`;
+        const machine = document.createElement("small");
+        machine.textContent = workerLabel(data.worker_id);
+        summary.append(title, machine);
+        const body = document.createElement("div");
+        body.className = "thinking-content is-streaming";
+        details.append(summary, body);
+        logContainer.appendChild(details);
+        liveThinkingBlocks.set(key, details);
+    }
+    const wasFollowing = shouldFollowConversation();
+    details.querySelector(".thinking-content").textContent += data.delta || "";
+    if (wasFollowing) followConversation(true);
+}
+
+function renderAssistantOutputDelta(data) {
+    const key = streamKey(data);
+    let message = liveAssistantMessages.get(key);
+    if (!message) {
+        message = appendConversationMessage("assistant", "", {
+            label: `Assistant · Round ${data.iteration || "?"}`,
+            workerId: data.worker_id,
+            stream: false,
+        });
+        message.querySelector(".conversation-message-body").classList.add("is-streaming");
+        liveAssistantMessages.set(key, message);
+    }
+    const wasFollowing = shouldFollowConversation();
+    message.querySelector(".conversation-message-body").textContent += data.delta || "";
+    if (wasFollowing) followConversation(true);
+}
+
+function getActivityGroup(workerId) {
+    const key = workerId || "system";
+    let group = [...logContainer.querySelectorAll(".activity-group")]
+        .find((item) => item.dataset.workerId === key && item === logContainer.lastElementChild);
+    if (group) {
+        group.open = true;
+        return group;
+    }
+
+    removeConversationEmptyState();
+    group = document.createElement("details");
+    group.className = "activity-group";
+    group.dataset.workerId = key;
+    group.open = true;
+    const summary = document.createElement("summary");
+    const title = document.createElement("span");
+    title.textContent = "Activity";
+    const latest = document.createElement("small");
+    latest.textContent = workerLabel(workerId) || "System";
+    summary.append(title, latest);
+    const entries = document.createElement("div");
+    entries.className = "activity-entries";
+    group.append(summary, entries);
+    logContainer.appendChild(group);
+    return group;
+}
+
+function addActivity(message, level = "info", workerId = "") {
+    activeActivityStream?.finish?.();
+    const wasFollowing = shouldFollowConversation();
+    const group = getActivityGroup(workerId);
+    const entry = document.createElement("div");
+    entry.className = `activity-entry activity-${level}`;
+    const dot = document.createElement("span");
+    dot.className = "activity-dot";
+    const text = document.createElement("span");
+    const time = document.createElement("time");
+    time.textContent = new Date().toLocaleTimeString("en-US", {
+        hour12: false,
+        hour: "2-digit",
+        minute: "2-digit",
+    });
+    entry.append(dot, text, time);
+    group.querySelector(".activity-entries").appendChild(entry);
+    group.querySelector("summary small").textContent = String(message).slice(0, 80);
+    if (wasFollowing) followConversation(true);
+    entry.streamDone = streamText(text, message, 7);
+    activeActivityStream = entry.streamDone;
+    entry.streamDone.then(() => {
+        if (activeActivityStream === entry.streamDone) activeActivityStream = null;
+    });
+    return entry;
+}
+
+function addLog(message, level = "info") {
+    enqueueConversationRender(() => addActivity(message, level));
+}
+
 function clearLog() {
-    logContainer.innerHTML = "";
-    addLog("Log cleared", "info");
+    resetConversationRenderQueue();
+    logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
 }
 
 function addStepCard(data) {
@@ -313,22 +815,130 @@ function addStepCard(data) {
 }
 
 function startStream() {
-    renderMachineScreens();
-    if (workerRefreshTimer) clearInterval(workerRefreshTimer);
-    workerRefreshTimer = setInterval(() => {
-        if (activeWorkerIds.size) renderMachineScreens();
-    }, 750);
+    stopRemoteMedia();
+    if (!selectedWorkerId || document.hidden) return;
+    const workerId = selectedWorkerId;
+    framePreviewChannel?.postMessage({ type: "claim", tabId: framePreviewTabId, workerId });
+    streamingWorkerId = workerId;
+    const generation = frameStreamGeneration;
+    renderMachineScreens(workerId, generation);
+    const worker = workers.find((item) => item.worker_id === workerId);
+    if (worker?.capabilities?.includes("webrtc") && "RTCPeerConnection" in window) {
+        startWebRTCStream(workerId);
+    } else {
+        requestFrameFallback();
+    }
 }
 
-function stopStream() {
+function beginFrameFallback() {
+    if (!selectedWorkerId || !remotePeerId) return;
+    usingFrameFallback = true;
+    machineScreenGrid.querySelector("video[data-worker-id]")?.setAttribute("hidden", "");
+    machineScreenGrid.querySelector("img[data-worker-id]")?.removeAttribute("hidden");
+    const workerId = selectedWorkerId;
+    const generation = frameStreamGeneration;
+    renderMachineScreens(workerId, generation);
+    workerRefreshTimer = setInterval(() => {
+        renderMachineScreens(workerId, generation);
+    }, 150);
+}
+
+function stopFramePolling() {
     if (workerRefreshTimer) {
         clearInterval(workerRefreshTimer);
         workerRefreshTimer = null;
     }
+    streamingWorkerId = null;
+    frameStreamGeneration += 1;
+    frameRequestController?.abort();
+    frameRequestController = null;
+}
+
+function stopRemoteMedia() {
+    stopFramePolling();
+    clearTimeout(remotePeerTimeout);
+    remotePeerTimeout = null;
+    usingFrameFallback = false;
+    const peerId = remotePeerId;
+    remotePeerId = null;
+    if (remotePeerConnection) {
+        remotePeerConnection.ontrack = null;
+        remotePeerConnection.onconnectionstatechange = null;
+        remotePeerConnection.close();
+        remotePeerConnection = null;
+    }
+    machineScreenGrid.querySelectorAll("video[data-worker-id]").forEach((video) => {
+        video.srcObject = null;
+    });
+    if (peerId && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "webrtc_stop", peer_id: peerId }));
+    }
+}
+
+function stopStream() {
+    stopRemoteMedia();
+    revokeMachineFrameUrls();
     machineScreenGrid.hidden = true;
     machineScreenGrid.innerHTML = "";
     delete machineScreenGrid.dataset.workerIds;
-    screenshotPlaceholder.style.display = "flex";
+    screenshotPlaceholder.style.display = "";
+}
+
+function createWorkerViewState() {
+    const conversation = document.createElement("div");
+    conversation.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Ready to work on your next task</p></div>';
+    const steps = document.createElement("div");
+    steps.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
+    return {
+        conversation,
+        steps,
+        statusClass: "status-dot status-idle",
+        statusText: "Ready",
+        stepText: "",
+        stepCount: 0,
+    };
+}
+
+function ensureWorkerViewState(workerId) {
+    if (!workerViewStates.has(workerId)) workerViewStates.set(workerId, createWorkerViewState());
+    return workerViewStates.get(workerId);
+}
+
+function saveSelectedWorkerView() {
+    if (!selectedWorkerId) return;
+    const state = ensureWorkerViewState(selectedWorkerId);
+    state.conversation.replaceChildren(...logContainer.childNodes);
+    state.steps.replaceChildren(...stepsContainer.childNodes);
+    state.statusClass = statusIndicator.className;
+    state.statusText = statusText.textContent;
+    state.stepText = stepCounter.textContent;
+    state.stepCount = currentStepCount;
+}
+
+function restoreSelectedWorkerView() {
+    const state = ensureWorkerViewState(selectedWorkerId);
+    logContainer.replaceChildren(...state.conversation.childNodes);
+    stepsContainer.replaceChildren(...state.steps.childNodes);
+    statusIndicator.className = state.statusClass;
+    statusText.textContent = state.statusText;
+    stepCounter.textContent = state.stepText;
+    currentStepCount = state.stepCount;
+    followConversation(true);
+}
+
+function selectWorker(workerId) {
+    if (!workerId || workerId === selectedWorkerId) return;
+    if (isRunning) {
+        addLog("The active machine cannot be changed while a task is running.", "warning");
+        return;
+    }
+    releaseManualControl();
+    saveSelectedWorkerView();
+    resetConversationRenderQueue();
+    selectedWorkerId = workerId;
+    restoreSelectedWorkerView();
+    renderWorkerTargets();
+    startStream();
 }
 
 async function loadWorkers() {
@@ -336,31 +946,49 @@ async function loadWorkers() {
         const response = await fetch("/api/workers");
         const data = await response.json();
         workers = data.workers || [];
+        if (!workers.some((worker) => worker.worker_id === selectedWorkerId)) {
+            saveSelectedWorkerView();
+            selectedWorkerId = workers[0]?.worker_id || null;
+            if (selectedWorkerId) restoreSelectedWorkerView();
+        }
         renderWorkerTargets();
-        if (activeWorkerIds.size) renderMachineScreens();
+        setManualControlState(manualControlWorkerId);
+        startStream();
     } catch (error) {
         machineTargetList.innerHTML = '<p class="empty-hint">Unable to load machines</p>';
     }
 }
 
 function renderWorkerTargets() {
-    const selected = new Set([...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value));
     if (!workers.length) {
         machineTargetList.innerHTML = '<p class="empty-hint">No remote machines connected</p>';
         return;
     }
     machineTargetList.innerHTML = workers.map((worker) => `
-        <label class="machine-target-item"><input type="checkbox" value="${escapeAttr(worker.worker_id)}" ${selected.has(worker.worker_id) ? "checked" : ""}>
-        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></label>`).join("");
+        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
+        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
+    machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
+        item.addEventListener("click", () => selectWorker(item.dataset.workerId));
+    });
 }
 
 function selectedWorkerIds() {
-    return [...machineTargetList.querySelectorAll("input:checked")].map((input) => input.value);
+    return selectedWorkerId ? [selectedWorkerId] : [];
 }
 
-function renderMachineScreens() {
-    const screenWorkers = workers.filter((worker) => activeWorkerIds.has(worker.worker_id));
-    if (!screenWorkers.length) return;
+function renderMachineScreens(workerId = selectedWorkerId, generation = frameStreamGeneration) {
+    if (
+        document.hidden
+        || document.getElementById("agentView").hidden
+        || workerId !== selectedWorkerId
+        || generation !== frameStreamGeneration
+    ) return;
+    const screenWorkers = workers.filter((worker) => worker.worker_id === workerId);
+    if (!screenWorkers.length) {
+        machineScreenGrid.hidden = true;
+        screenshotPlaceholder.style.display = "";
+        return;
+    }
     screenshotPlaceholder.style.display = "none";
     machineScreenGrid.hidden = false;
     const visibleWorkerIds = screenWorkers.map((worker) => worker.worker_id).join("|");
@@ -371,16 +999,393 @@ function renderMachineScreens() {
         machineScreenGrid.dataset.workerIds !== visibleWorkerIds
         || renderedWorkerIds !== visibleWorkerIds
     ) {
+        revokeMachineFrameUrls();
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
             <article class="machine-screen-card"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
-            <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} live screen"></article>`).join("");
+            <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
+            <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
+    if (!usingFrameFallback) return;
     const frameTime = Date.now();
     screenWorkers.forEach((worker) => {
         const image = machineScreenGrid.querySelector(`[data-worker-id="${CSS.escape(worker.worker_id)}"]`);
-        if (image) image.src = `/api/workers/${encodeURIComponent(worker.worker_id)}/frame?t=${frameTime}`;
+        if (image) refreshMachineFrame(image, worker.worker_id, frameTime, generation);
+    });
+}
+
+function waitForIceGathering(peer) {
+    if (peer.iceGatheringState === "complete") return Promise.resolve();
+    return new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+            peer.removeEventListener("icegatheringstatechange", handleState);
+            resolve();
+        }, 5000);
+        const handleState = () => {
+            if (peer.iceGatheringState === "complete") {
+                clearTimeout(timeout);
+                peer.removeEventListener("icegatheringstatechange", handleState);
+                resolve();
+            }
+        };
+        peer.addEventListener("icegatheringstatechange", handleState);
+    });
+}
+
+async function getWebRTCConfiguration() {
+    if (webRTCConfiguration) return webRTCConfiguration;
+    try {
+        const response = await fetch("/api/webrtc/config", { cache: "no-store" });
+        if (!response.ok) throw new Error(`WebRTC configuration failed (${response.status})`);
+        const data = await response.json();
+        webRTCConfiguration = { iceServers: Array.isArray(data.iceServers) ? data.iceServers : [] };
+    } catch (error) {
+        console.warn("Unable to load WebRTC configuration:", error);
+        webRTCConfiguration = { iceServers: [] };
+    }
+    return webRTCConfiguration;
+}
+
+async function startWebRTCStream(workerId) {
+    const peerId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+    const configuration = await getWebRTCConfiguration();
+    if (workerId !== selectedWorkerId || streamingWorkerId !== workerId) return;
+    const peer = new RTCPeerConnection(configuration);
+    remotePeerId = peerId;
+    remotePeerConnection = peer;
+    peer.addTransceiver("video", { direction: "recvonly" });
+    peer.ontrack = (event) => {
+        if (peer !== remotePeerConnection || workerId !== selectedWorkerId) return;
+        const video = machineScreenGrid.querySelector(`video[data-worker-id="${CSS.escape(workerId)}"]`);
+        const image = machineScreenGrid.querySelector(`img[data-worker-id="${CSS.escape(workerId)}"]`);
+        if (!video) return;
+        video.srcObject = event.streams[0] || new MediaStream([event.track]);
+        video.hidden = false;
+        if (image) image.hidden = true;
+        const markFrameReceived = () => {
+            if (peer !== remotePeerConnection) return;
+            clearTimeout(remotePeerTimeout);
+            remotePeerTimeout = null;
+        };
+        video.addEventListener("loadeddata", markFrameReceived, { once: true });
+        video.play().catch(() => {});
+    };
+    peer.onconnectionstatechange = () => {
+        if (peer !== remotePeerConnection) return;
+        if (["failed", "closed"].includes(peer.connectionState)) requestFrameFallback();
+        if (peer.connectionState === "disconnected") {
+            clearTimeout(remotePeerTimeout);
+            remotePeerTimeout = setTimeout(requestFrameFallback, 3000);
+        }
+    };
+    try {
+        await peer.setLocalDescription(await peer.createOffer());
+        await waitForIceGathering(peer);
+        if (peer !== remotePeerConnection) return;
+        ws.send(JSON.stringify({
+            action: "webrtc_start",
+            worker_id: workerId,
+            peer_id: peerId,
+            offer: { type: peer.localDescription.type, sdp: peer.localDescription.sdp },
+        }));
+        remotePeerTimeout = setTimeout(requestFrameFallback, 8000);
+    } catch (error) {
+        console.warn("Unable to start WebRTC:", error);
+        requestFrameFallback();
+    }
+}
+
+async function applyWebRTCAnswer(data) {
+    if (data.peer_id !== remotePeerId || data.worker_id !== selectedWorkerId || !remotePeerConnection) return;
+    try {
+        await remotePeerConnection.setRemoteDescription(data.answer);
+    } catch (error) {
+        console.warn("Unable to apply WebRTC answer:", error);
+        requestFrameFallback();
+    }
+}
+
+function requestFrameFallback() {
+    if (!selectedWorkerId || usingFrameFallback || !ws || ws.readyState !== WebSocket.OPEN) return;
+    clearTimeout(remotePeerTimeout);
+    if (!remotePeerId) remotePeerId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+    if (remotePeerConnection) {
+        remotePeerConnection.ontrack = null;
+        remotePeerConnection.onconnectionstatechange = null;
+        remotePeerConnection.close();
+        remotePeerConnection = null;
+    }
+    ws.send(JSON.stringify({
+        action: "frame_fallback",
+        worker_id: selectedWorkerId,
+        peer_id: remotePeerId,
+    }));
+}
+
+function revokeMachineFrameUrls() {
+    machineScreenGrid.querySelectorAll("img[data-frame-object-url]").forEach((image) => {
+        URL.revokeObjectURL(image.dataset.frameObjectUrl);
+    });
+}
+
+async function refreshMachineFrame(image, workerId, frameTime, generation) {
+    if (image.dataset.frameLoading === "true") return;
+    image.dataset.frameLoading = "true";
+    let nextObjectUrl = null;
+    const controller = new AbortController();
+    frameRequestController = controller;
+    try {
+        const response = await fetch(
+            `/api/workers/${encodeURIComponent(workerId)}/frame?t=${frameTime}`,
+            { cache: "no-store", signal: controller.signal }
+        );
+        if (!response.ok) throw new Error(`Frame request failed (${response.status})`);
+        nextObjectUrl = URL.createObjectURL(await response.blob());
+        const preload = new Image();
+        await new Promise((resolve, reject) => {
+            preload.onload = resolve;
+            preload.onerror = () => reject(new Error("Remote frame could not be decoded"));
+            preload.src = nextObjectUrl;
+        });
+        if (
+            controller.signal.aborted
+            || generation !== frameStreamGeneration
+            || workerId !== selectedWorkerId
+            || workerId !== streamingWorkerId
+            || !image.isConnected
+            || image.dataset.workerId !== workerId
+        ) return;
+        const previousObjectUrl = image.dataset.frameObjectUrl;
+        image.src = nextObjectUrl;
+        image.dataset.frameObjectUrl = nextObjectUrl;
+        nextObjectUrl = null;
+        if (previousObjectUrl) {
+            requestAnimationFrame(() => URL.revokeObjectURL(previousObjectUrl));
+        }
+    } catch (error) {
+        if (error?.name !== "AbortError") console.debug("Remote frame refresh failed:", error);
+    } finally {
+        if (nextObjectUrl) URL.revokeObjectURL(nextObjectUrl);
+        image.dataset.frameLoading = "false";
+        if (frameRequestController === controller) frameRequestController = null;
+    }
+}
+
+function setManualControlState(workerId) {
+    manualControlWorkerId = workerId || null;
+    if (!manualControlWorkerId) {
+        manualMoveInFlight = false;
+        pendingManualMove = null;
+        manualPointerStart = null;
+    }
+    const active = Boolean(manualControlWorkerId && manualControlWorkerId === selectedWorkerId);
+    machineScreenViewport.classList.toggle("manual-control-active", active);
+    manualControlButton.classList.toggle("is-active", active);
+    manualControlButton.textContent = active ? "Release Control" : "Take Control";
+    manualControlButton.disabled = isRunning || !selectedWorkerId;
+    manualControlStatus.textContent = active
+        ? "Manual control active · Press Esc to release"
+        : "Live view · View only";
+    if (active) machineScreenViewport.focus();
+}
+
+function requestManualControl() {
+    if (!selectedWorkerId || isRunning || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({
+        action: "manual_control",
+        operation: "acquire",
+        worker_id: selectedWorkerId,
+    }));
+}
+
+function releaseManualControl() {
+    if (!manualControlWorkerId) return;
+    flushManualText();
+    const workerId = manualControlWorkerId;
+    setManualControlState(null);
+    if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ action: "manual_control", operation: "release", worker_id: workerId }));
+    }
+}
+
+function toggleManualControl() {
+    if (manualControlWorkerId === selectedWorkerId) releaseManualControl();
+    else requestManualControl();
+}
+
+function sendManualInput(input) {
+    if (manualControlWorkerId !== selectedWorkerId || !ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({
+        action: "manual_control",
+        operation: "input",
+        worker_id: selectedWorkerId,
+        input,
+    }));
+}
+
+function flushManualMove() {
+    if (manualMoveInFlight || !pendingManualMove) return;
+    const point = pendingManualMove;
+    pendingManualMove = null;
+    manualMoveInFlight = true;
+    sendManualInput({ type: "move", ...point });
+}
+
+function queueManualMove(point) {
+    pendingManualMove = point;
+    flushManualMove();
+}
+
+function flushManualText() {
+    clearTimeout(manualTypeTimer);
+    manualTypeTimer = null;
+    if (!manualTypeBuffer) return;
+    const text = manualTypeBuffer;
+    manualTypeBuffer = "";
+    sendManualInput({ type: "type", text });
+}
+
+function queueManualText(text) {
+    manualTypeBuffer += text;
+    clearTimeout(manualTypeTimer);
+    manualTypeTimer = setTimeout(flushManualText, 70);
+}
+
+function remotePoint(image, clientX, clientY) {
+    const worker = workers.find((item) => item.worker_id === selectedWorkerId);
+    if (!worker) return null;
+    const rect = image.getBoundingClientRect();
+    const sourceWidth = worker.display_width;
+    const sourceHeight = worker.display_height;
+    const scale = Math.min(rect.width / sourceWidth, rect.height / sourceHeight);
+    const renderedWidth = sourceWidth * scale;
+    const renderedHeight = sourceHeight * scale;
+    const left = rect.left + (rect.width - renderedWidth) / 2;
+    const top = rect.top + (rect.height - renderedHeight) / 2;
+    if (clientX < left || clientX > left + renderedWidth || clientY < top || clientY > top + renderedHeight) return null;
+    return {
+        x: Math.max(0, Math.min(sourceWidth - 1, Math.round((clientX - left) / scale))),
+        y: Math.max(0, Math.min(sourceHeight - 1, Math.round((clientY - top) / scale))),
+    };
+}
+
+function manualImageFromEvent(event) {
+    return event.target.closest?.("img[data-worker-id], video[data-worker-id]")
+        || machineScreenViewport.querySelector("video[data-worker-id]:not([hidden]), img[data-worker-id]:not([hidden])")
+        || null;
+}
+
+function initManualRemoteControl() {
+    machineScreenViewport.addEventListener("contextmenu", (event) => {
+        if (manualControlWorkerId === selectedWorkerId) event.preventDefault();
+    });
+    machineScreenViewport.addEventListener("pointerdown", (event) => {
+        const image = manualImageFromEvent(event);
+        if (manualControlWorkerId !== selectedWorkerId || !image) return;
+        const point = remotePoint(image, event.clientX, event.clientY);
+        if (!point) return;
+        event.preventDefault();
+        machineScreenViewport.focus();
+        manualPointerStart = { ...point, clientX: event.clientX, clientY: event.clientY, pointerId: event.pointerId };
+        machineScreenViewport.setPointerCapture?.(event.pointerId);
+    });
+    machineScreenViewport.addEventListener("pointermove", (event) => {
+        if (manualControlWorkerId !== selectedWorkerId || manualPointerStart || event.buttons !== 0) return;
+        const image = manualImageFromEvent(event);
+        const point = image && remotePoint(image, event.clientX, event.clientY);
+        if (point) queueManualMove(point);
+    });
+    machineScreenViewport.addEventListener("pointerup", (event) => {
+        if (!manualPointerStart || manualPointerStart.pointerId !== event.pointerId) return;
+        const image = manualImageFromEvent(event) || machineScreenViewport.querySelector("video[data-worker-id]:not([hidden]), img[data-worker-id]:not([hidden])");
+        const end = image && remotePoint(image, event.clientX, event.clientY);
+        const moved = Math.hypot(event.clientX - manualPointerStart.clientX, event.clientY - manualPointerStart.clientY) > 6;
+        if (end && moved) {
+            suppressManualClick = true;
+            sendManualInput({ type: "drag", start_x: manualPointerStart.x, start_y: manualPointerStart.y, end_x: end.x, end_y: end.y });
+        }
+        manualPointerStart = null;
+    });
+    machineScreenViewport.addEventListener("pointercancel", () => {
+        manualPointerStart = null;
+        suppressManualClick = false;
+    });
+    machineScreenViewport.addEventListener("click", (event) => {
+        const image = manualImageFromEvent(event);
+        if (manualControlWorkerId !== selectedWorkerId || !image) return;
+        if (suppressManualClick) {
+            suppressManualClick = false;
+            return;
+        }
+        const point = remotePoint(image, event.clientX, event.clientY);
+        if (!point) return;
+        clearTimeout(manualClickTimer);
+        manualClickTimer = setTimeout(() => sendManualInput({ type: "click", ...point, button: "left" }), 220);
+    });
+    machineScreenViewport.addEventListener("dblclick", (event) => {
+        const image = manualImageFromEvent(event);
+        if (manualControlWorkerId !== selectedWorkerId || !image) return;
+        event.preventDefault();
+        clearTimeout(manualClickTimer);
+        const point = remotePoint(image, event.clientX, event.clientY);
+        if (point) sendManualInput({ type: "double_click", ...point });
+    });
+    machineScreenViewport.addEventListener("auxclick", (event) => {
+        const image = manualImageFromEvent(event);
+        if (manualControlWorkerId !== selectedWorkerId || !image) return;
+        event.preventDefault();
+        const point = remotePoint(image, event.clientX, event.clientY);
+        if (point) sendManualInput({ type: "click", ...point, button: event.button === 1 ? "middle" : "right" });
+    });
+    machineScreenViewport.addEventListener("wheel", (event) => {
+        const image = manualImageFromEvent(event);
+        if (manualControlWorkerId !== selectedWorkerId || !image) return;
+        const point = remotePoint(image, event.clientX, event.clientY);
+        if (!point) return;
+        event.preventDefault();
+        sendManualInput({ type: "scroll", ...point, scroll_x: Math.round(event.deltaX), scroll_y: Math.round(event.deltaY) });
+    }, { passive: false });
+    machineScreenViewport.addEventListener("keydown", (event) => {
+        if (manualControlWorkerId !== selectedWorkerId) return;
+        if (event.key === "Escape") {
+            event.preventDefault();
+            releaseManualControl();
+            return;
+        }
+        const modifiers = [];
+        if (event.ctrlKey) modifiers.push("ctrl");
+        if (event.altKey) modifiers.push("alt");
+        if (event.shiftKey) modifiers.push("shift");
+        if (event.metaKey) modifiers.push("win");
+        if (event.key.length === 1 && modifiers.length === 0) {
+            event.preventDefault();
+            queueManualText(event.key);
+            return;
+        }
+        const ignored = new Set(["Control", "Alt", "Shift", "Meta"]);
+        if (!ignored.has(event.key)) {
+            event.preventDefault();
+            flushManualText();
+            sendManualInput({ type: "keypress", keys: [...modifiers, event.key.toLowerCase()] });
+        }
+    });
+}
+
+function setMachinePanelExpanded(expanded) {
+    if (!machineScreenViewport) return;
+    const shouldExpand = Boolean(expanded);
+    if (!shouldExpand) releaseManualControl();
+    (shouldExpand ? expandedMachineMount : compactMachineMount).appendChild(machineScreenViewport);
+    expandedMachinePanel.hidden = !shouldExpand;
+    compactMachinePanel.hidden = shouldExpand;
+    logResizeHandle.hidden = !shouldExpand;
+    agentMainContent.classList.toggle("machine-panel-expanded", shouldExpand);
+    agentMainContent.classList.toggle("machine-panel-collapsed", !shouldExpand);
+    expandMachinePanelButton.setAttribute("aria-expanded", String(shouldExpand));
+    renderMachineScreens();
+    requestAnimationFrame(() => {
+        (shouldExpand ? collapseMachinePanelButton : expandMachinePanelButton).focus();
     });
 }
 
@@ -467,10 +1472,15 @@ function startTask() {
         return;
     }
 
+    releaseManualControl();
     isRunning = true;
+    manualControlButton.disabled = true;
     btnRun.disabled = true;
     btnStop.disabled = false;
     resetUI();
+    workerViewStates.delete(selectedWorkerId);
+    resetConversationRenderQueue();
+    logContainer.innerHTML = "";
     startStream();
 
     setStatus("running", "Submitting task...");
@@ -507,6 +1517,17 @@ function loadSavedTasks() {
             .then((res) => res.json())
             .then((data) => renderSavedTasks(data.tasks))
             .catch((err) => console.error("Failed to load tasks:", err));
+    }
+}
+
+function setSavedTasksAutoRefresh(enabled) {
+    if (savedTasksRefreshTimer) {
+        clearInterval(savedTasksRefreshTimer);
+        savedTasksRefreshTimer = null;
+    }
+    if (enabled) {
+        loadSavedTasks();
+        savedTasksRefreshTimer = setInterval(loadSavedTasks, 5000);
     }
 }
 
@@ -553,9 +1574,11 @@ function navigateTo(view) {
     });
 
     history.replaceState(null, "", `#${target}`);
+    setSavedTasksAutoRefresh(target === "agent");
+    if (target !== "agent") stopStream();
     if (target === "teams") loadTeams();
     if (target === "reports") loadReports();
-    if (target === "agent") { loadSavedTasks(); loadWorkers(); }
+    if (target === "agent") loadWorkers();
 }
 
 // ════════════════════════ Teams ════════════════════════
@@ -600,6 +1623,7 @@ function renderTeamSelect() {
     taskTeamSelect.onchange = () => {
         selectedTeamId = taskTeamSelect.value;
         renderTeams();
+        loadSavedTasks();
     };
 }
 
@@ -991,12 +2015,30 @@ function formatLogTime(isoStr) {
 
 // ════════════════════════ Initialization ════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
+    currentMode = document.getElementById("modelSelect").value;
     connectWebSocket();
     loadTeams();
     loadReports();
     initLogResizer();
+    initManualRemoteControl();
     initTeamNameEditorOutsideClick();
+    if (framePreviewChannel) {
+        framePreviewChannel.onmessage = (event) => {
+            if (event.data?.type === "claim" && event.data.tabId !== framePreviewTabId) {
+                stopRemoteMedia();
+            }
+        };
+    }
     navigateTo(location.hash.replace("#", "") || "teams");
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !expandedMachinePanel.hidden) {
+            setMachinePanelExpanded(false);
+        }
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopRemoteMedia();
+        else if (!document.getElementById("agentView").hidden) startStream();
+    });
 
     // Ctrl+Enter shortcut
     taskInput.addEventListener("keydown", (e) => {

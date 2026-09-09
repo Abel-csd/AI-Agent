@@ -101,12 +101,8 @@ def _draw_cursor(img: Image.Image, mon_left: int, mon_top: int,
     del draw
 
 
-def capture_jpeg_sync(quality: int = 50) -> Optional[bytes]:
-    """
-    Capture the primary monitor and return raw JPEG bytes.
-    Used for the MJPEG real-time stream endpoint.
-    The image is scaled to DISPLAY_WIDTH × DISPLAY_HEIGHT (same as agent screenshots).
-    """
+def capture_display_image_sync(display_width: int, display_height: int) -> Optional[Image.Image]:
+    """Capture the selected monitor as a resized RGB PIL image with cursor overlay."""
     try:
         with mss.mss() as sct:
             idx = getattr(settings, "PRIMARY_MONITOR_INDEX", 1)
@@ -114,22 +110,35 @@ def capture_jpeg_sync(quality: int = 50) -> Optional[bytes]:
             raw = sct.grab(monitor)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             mon_w, mon_h = raw.size
-            img = img.resize(
-                (settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT), Image.LANCZOS
-            )
+            img = img.resize((display_width, display_height), Image.LANCZOS)
             _draw_cursor(
                 img,
                 mon_left=monitor["left"],
                 mon_top=monitor["top"],
                 mon_w=mon_w,
                 mon_h=mon_h,
-                disp_w=settings.DISPLAY_WIDTH,
-                disp_h=settings.DISPLAY_HEIGHT,
+                disp_w=display_width,
+                disp_h=display_height,
             )
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=quality)
-            return buf.getvalue()
+            return img
     except Exception as e:
         logger.error(f"Stream capture failed: {e}")
         return None
+
+
+def capture_jpeg_sync(quality: int = 50) -> Optional[bytes]:
+    """
+    Capture the primary monitor and return raw JPEG bytes.
+    Used for the MJPEG real-time stream endpoint.
+    The image is scaled to DISPLAY_WIDTH × DISPLAY_HEIGHT (same as agent screenshots).
+    """
+    try:
+        img = capture_display_image_sync(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+        if img is None:
+            return None
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=quality)
+        return buf.getvalue()
+    except Exception as e:
+        logger.error(f"Stream capture failed: {e}")
         return None

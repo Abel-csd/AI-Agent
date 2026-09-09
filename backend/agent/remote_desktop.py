@@ -21,6 +21,7 @@ class RemoteWorker:
     websocket: WebSocket
     display_width: int
     display_height: int
+    capabilities: list[str] = field(default_factory=list)
     connected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     last_seen_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     latest_frame: bytes | None = None
@@ -35,6 +36,7 @@ class RemoteWorker:
             "connected_at": self.connected_at,
             "last_seen_at": self.last_seen_at,
             "status": "online",
+            "capabilities": self.capabilities,
         }
 
 
@@ -43,14 +45,19 @@ class RemoteWorkerRegistry:
 
     def __init__(self) -> None:
         self._workers: dict[str, RemoteWorker] = {}
+        self._control_owners: dict[str, str] = {}
         self._lock = asyncio.Lock()
 
     async def register(self, worker: RemoteWorker) -> None:
         async with self._lock:
             previous = self._workers.pop(worker.worker_id, None)
+            self._control_owners.pop(worker.worker_id, None)
             self._workers[worker.worker_id] = worker
         if previous:
-            await self.disconnect(previous.worker_id, previous)
+            for future in previous.pending.values():
+                if not future.done():
+                    future.set_exception(ConnectionError("Remote worker was replaced by a new connection"))
+            previous.pending.clear()
         logger.info("Remote worker connected: %s (%s)", worker.name, worker.worker_id)
 
     async def disconnect(self, worker_id: str, expected: RemoteWorker | None = None) -> None:
@@ -59,6 +66,7 @@ class RemoteWorkerRegistry:
             if worker is None or (expected is not None and worker is not expected):
                 return
             self._workers.pop(worker_id, None)
+            self._control_owners.pop(worker_id, None)
         for future in worker.pending.values():
             if not future.done():
                 future.set_exception(ConnectionError("Remote worker disconnected"))
@@ -72,6 +80,36 @@ class RemoteWorkerRegistry:
         async with self._lock:
             worker = self._workers.get(worker_id)
             return worker.latest_frame if worker else None
+
+    async def acquire_control(self, worker_id: str, owner_id: str) -> bool:
+        """Exclusively lease one online worker to a browser controller."""
+        async with self._lock:
+            if worker_id not in self._workers:
+                raise LookupError("Target machine is offline")
+            owner = self._control_owners.get(worker_id)
+            if owner and owner != owner_id:
+                return False
+            self._control_owners[worker_id] = owner_id
+            return True
+
+    async def release_control(self, worker_id: str, owner_id: str) -> None:
+        async with self._lock:
+            if self._control_owners.get(worker_id) == owner_id:
+                self._control_owners.pop(worker_id, None)
+
+    async def release_all_control(self, owner_id: str) -> None:
+        async with self._lock:
+            for worker_id in [key for key, owner in self._control_owners.items() if owner == owner_id]:
+                self._control_owners.pop(worker_id, None)
+
+    async def has_control(self, worker_id: str, owner_id: str) -> bool:
+        async with self._lock:
+            return self._control_owners.get(worker_id) == owner_id
+
+    async def is_controlled_by_other(self, worker_id: str, owner_id: str) -> bool:
+        async with self._lock:
+            owner = self._control_owners.get(worker_id)
+            return owner is not None and owner != owner_id
 
     async def receive(self, worker_id: str, worker: RemoteWorker, message: dict) -> None:
         worker.last_seen_at = datetime.now(timezone.utc).isoformat()

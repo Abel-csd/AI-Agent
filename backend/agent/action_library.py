@@ -270,7 +270,10 @@ class ActionExecutor:
 
     def _handle_move(self, action) -> str:
         x, y = self._to_screen_coords(action.x, action.y)
-        pyautogui.moveTo(x, y, duration=0.2)
+        if getattr(action, "_manual", False):
+            pyautogui.moveTo(x, y, duration=0, _pause=False)
+        else:
+            pyautogui.moveTo(x, y, duration=0.2)
         return f"Move mouse to ({action.x}, {action.y})→screen({x}, {y})"
 
     def _handle_scroll(self, action) -> str:

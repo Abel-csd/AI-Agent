@@ -8,21 +8,63 @@ import asyncio
 import json
 import logging
 import time
+import uuid
 from datetime import datetime, timezone
-from typing import Optional
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from backend.agent.core import ComputerUseAgent
 from backend.agent.remote_desktop import RemoteDesktopSession, RemoteWorker, worker_registry
 from backend.agent.report_store import save_report
-from backend.agent.task_memory import list_all_tasks
+from backend.agent.task_memory import list_all_tasks, save_replay_task
 from backend.agent.team_store import DEFAULT_TEAM_ID, team_exists
 from backend.config import settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+def _normalise_manual_action(value: object) -> dict:
+    """Return only the bounded fields accepted by the desktop executor."""
+    if not isinstance(value, dict):
+        raise ValueError("Invalid manual input")
+    action_type = value.get("type")
+
+    def coordinate(name: str) -> int:
+        return max(-100_000, min(100_000, int(value.get(name, 0))))
+
+    if action_type == "click":
+        button = str(value.get("button", "left"))
+        return {"type": "click", "x": coordinate("x"), "y": coordinate("y"), "button": button if button in {"left", "right", "middle"} else "left"}
+    if action_type == "double_click":
+        return {"type": "double_click", "x": coordinate("x"), "y": coordinate("y")}
+    if action_type == "move":
+        return {"type": "move", "x": coordinate("x"), "y": coordinate("y"), "_manual": True}
+    if action_type == "drag":
+        return {
+            "type": "drag",
+            "start_x": coordinate("start_x"),
+            "start_y": coordinate("start_y"),
+            "end_x": coordinate("end_x"),
+            "end_y": coordinate("end_y"),
+        }
+    if action_type == "scroll":
+        return {
+            "type": "scroll",
+            "x": coordinate("x"),
+            "y": coordinate("y"),
+            "scroll_x": max(-2400, min(2400, int(value.get("scroll_x", 0)))),
+            "scroll_y": max(-2400, min(2400, int(value.get("scroll_y", 0)))),
+        }
+    if action_type == "keypress":
+        keys = value.get("keys", [])
+        if not isinstance(keys, list) or not keys:
+            raise ValueError("Keyboard input requires at least one key")
+        return {"type": "keypress", "keys": [str(key)[:24] for key in keys[:8]]}
+    if action_type == "type":
+        return {"type": "type", "text": str(value.get("text", ""))[:2000]}
+    raise ValueError("Unsupported manual input")
 
 
 def _report_log_entries(payload: dict) -> list[dict]:
@@ -83,6 +125,7 @@ async def worker_websocket_endpoint(ws: WebSocket):
             websocket=ws,
             display_width=int(registration.get("display_width") or settings.DISPLAY_WIDTH),
             display_height=int(registration.get("display_height") or settings.DISPLAY_HEIGHT),
+            capabilities=[str(item) for item in registration.get("capabilities", [])],
         )
         await worker_registry.register(worker)
         await ws.send_json({"type": "registered", "worker_id": worker.worker_id})
@@ -114,8 +157,22 @@ async def websocket_endpoint(ws: WebSocket):
     await ws.accept()
     logger.info("WebSocket client connected")
 
+    controller_id = uuid.uuid4().hex
     current_agents: dict[str, ComputerUseAgent] = {}
     running_tasks: dict[str, asyncio.Task] = {}
+    pending_completions: dict[str, dict] = {}
+    media_peers: dict[str, str] = {}
+
+    async def close_media_peer(peer_id: str) -> None:
+        worker_id = media_peers.pop(peer_id, None)
+        if not worker_id:
+            return
+        worker_peer_id = f"{controller_id}:{peer_id}"
+        for command in ("webrtc_close", "jpeg_stop"):
+            try:
+                await worker_registry.request(worker_id, command, {"peer_id": worker_peer_id}, timeout=3.0)
+            except Exception:
+                pass
 
     try:
         while True:
@@ -128,7 +185,112 @@ async def websocket_endpoint(ws: WebSocket):
 
             action = msg.get("action")
 
-            if action == "stop_task":
+            if action == "webrtc_start":
+                worker_id = str(msg.get("worker_id", "")).strip()
+                peer_id = str(msg.get("peer_id", ""))[:128]
+                offer = msg.get("offer")
+                if not worker_id or not peer_id or not isinstance(offer, dict):
+                    await ws.send_json({"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": "Invalid WebRTC offer", "fallback": True}})
+                    continue
+                for existing_peer_id in list(media_peers):
+                    await close_media_peer(existing_peer_id)
+                try:
+                    response = await worker_registry.request(worker_id, "webrtc_offer", {
+                        "peer_id": f"{controller_id}:{peer_id}",
+                        "offer": {"type": str(offer.get("type", "")), "sdp": str(offer.get("sdp", ""))},
+                        "ice_servers": settings.WEBRTC_ICE_SERVERS,
+                    }, timeout=25.0)
+                    media_peers[peer_id] = worker_id
+                    await ws.send_json({"type": "webrtc_answer", "data": {
+                        "worker_id": worker_id,
+                        "peer_id": peer_id,
+                        "answer": response["answer"],
+                    }})
+                except Exception as exc:
+                    await ws.send_json({"type": "webrtc_error", "data": {
+                        "worker_id": worker_id,
+                        "peer_id": peer_id,
+                        "message": str(exc),
+                        "fallback": True,
+                    }})
+
+            elif action == "webrtc_stop":
+                await close_media_peer(str(msg.get("peer_id", "")))
+
+            elif action == "frame_fallback":
+                worker_id = str(msg.get("worker_id", "")).strip()
+                peer_id = str(msg.get("peer_id", ""))[:128]
+                try:
+                    try:
+                        await worker_registry.request(worker_id, "webrtc_close", {
+                            "peer_id": f"{controller_id}:{peer_id}",
+                        }, timeout=3.0)
+                    except Exception:
+                        pass
+                    await worker_registry.request(worker_id, "jpeg_start", {
+                        "peer_id": f"{controller_id}:{peer_id}",
+                    }, timeout=5.0)
+                    media_peers[peer_id] = worker_id
+                    await ws.send_json({"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
+                except Exception as exc:
+                    await ws.send_json({"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": str(exc), "fallback": False}})
+
+            elif action == "manual_control":
+                worker_id = str(msg.get("worker_id", "")).strip()
+                operation = msg.get("operation")
+                if not worker_id:
+                    await ws.send_json({"type": "manual_control_error", "data": {"message": "Target machine is required"}})
+                    continue
+                if operation == "acquire":
+                    if worker_id in current_agents:
+                        await ws.send_json({"type": "manual_control_error", "data": {
+                            "worker_id": worker_id,
+                            "message": "Stop the AI task before taking manual control",
+                        }})
+                        continue
+                    try:
+                        acquired = await worker_registry.acquire_control(worker_id, controller_id)
+                    except LookupError as exc:
+                        await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
+                        continue
+                    if not acquired:
+                        await ws.send_json({"type": "manual_control_error", "data": {
+                            "worker_id": worker_id,
+                            "message": "This machine is controlled by another browser",
+                        }})
+                        continue
+                    await ws.send_json({"type": "manual_control_state", "data": {"worker_id": worker_id, "active": True}})
+                elif operation == "release":
+                    await worker_registry.release_control(worker_id, controller_id)
+                    await ws.send_json({"type": "manual_control_state", "data": {"worker_id": worker_id, "active": False}})
+                elif operation == "input":
+                    if not await worker_registry.has_control(worker_id, controller_id):
+                        await ws.send_json({"type": "manual_control_error", "data": {
+                            "worker_id": worker_id,
+                            "message": "Take control before sending input",
+                        }})
+                        continue
+                    try:
+                        manual_action = _normalise_manual_action(msg.get("input"))
+                    except (TypeError, ValueError) as exc:
+                        await ws.send_json({"type": "manual_control_error", "data": {
+                            "worker_id": worker_id,
+                            "message": str(exc),
+                        }})
+                        continue
+                    try:
+                        result = await worker_registry.request(worker_id, "execute", {"action": manual_action}, timeout=10.0)
+                        await ws.send_json({"type": "manual_control_result", "data": {
+                            "worker_id": worker_id,
+                            "input_type": manual_action["type"],
+                            "result": result,
+                        }})
+                    except Exception as exc:
+                        await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
+                else:
+                    await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": "Unknown control operation"}})
+
+            elif action == "stop_task":
                 target_worker_ids = msg.get("target_worker_ids") or list(current_agents)
                 agents_to_stop = [current_agents[worker_id] for worker_id in target_worker_ids if worker_id in current_agents]
                 if agents_to_stop:
@@ -154,22 +316,65 @@ async def websocket_endpoint(ws: WebSocket):
 
                 task_text = msg.get("task", "").strip()
                 if not task_text:
-                    await ws.send_json({"type": "error", "data": {"message": "Task description cannot be empty"}})
+                    await ws.send_json({"type": "error", "data": {
+                        "message": "Task description cannot be empty",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
                     continue
 
                 team_id = msg.get("team_id") or DEFAULT_TEAM_ID
                 if not team_exists(team_id):
-                    await ws.send_json({"type": "error", "data": {"message": "Selected team no longer exists"}})
+                    await ws.send_json({"type": "error", "data": {
+                        "message": "Selected team no longer exists",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
                     continue
 
                 target_worker_ids = msg.get("target_worker_ids") or ["local"]
+                if len(target_worker_ids) != 1:
+                    await ws.send_json({"type": "error", "data": {
+                        "message": "Select exactly one target machine",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
+                    continue
                 online_worker_ids = {worker["worker_id"] for worker in await worker_registry.list_workers()}
                 invalid_worker_ids = [worker_id for worker_id in target_worker_ids if worker_id != "local" and worker_id not in online_worker_ids]
                 if invalid_worker_ids:
-                    await ws.send_json({"type": "error", "data": {"message": f"Target machine is offline: {', '.join(invalid_worker_ids)}"}})
+                    await ws.send_json({"type": "error", "data": {
+                        "message": f"Target machine is offline: {', '.join(invalid_worker_ids)}",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
+                    continue
+                controlled_worker_ids = [
+                    worker_id for worker_id in target_worker_ids
+                    if await worker_registry.is_controlled_by_other(worker_id, controller_id)
+                ]
+                if controlled_worker_ids:
+                    await ws.send_json({"type": "error", "data": {
+                        "message": f"Target machine is under manual control: {', '.join(controlled_worker_ids)}",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
+                    continue
+                for worker_id in target_worker_ids:
+                    await worker_registry.release_control(worker_id, controller_id)
+                execution_owner_id = f"agent:{controller_id}:{target_worker_ids[0]}"
+                if (
+                    target_worker_ids[0] != "local"
+                    and not await worker_registry.acquire_control(target_worker_ids[0], execution_owner_id)
+                ):
+                    await ws.send_json({"type": "error", "data": {
+                        "message": "Target machine control is currently unavailable",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                    }})
                     continue
 
-                async def _run_agent_task(worker_id: str, a: ComputerUseAgent, t: str, team: str, mi: int, mr: int):
+                async def _run_agent_task(worker_id: str, a: ComputerUseAgent, t: str, team: str, mi: int, mr: int, control_owner_id: str):
                     started_at = time.perf_counter()
                     result = {"success": False, "steps": [], "message": "Task did not start", "total_cost_usd": 0.0}
                     execution_logs: list[dict] = []
@@ -217,7 +422,14 @@ async def websocket_endpoint(ws: WebSocket):
                     except Exception as e:
                         logger.exception("Agent task error")
                         result = {"success": False, "steps": [], "message": str(e), "total_cost_usd": 0.0}
-                        payload = {"type": "error", "data": {"message": str(e)}}
+                        payload = {
+                            "type": "error",
+                            "data": {
+                                "message": str(e),
+                                "worker_id": worker_id,
+                                "terminal": True,
+                            },
+                        }
                         execution_logs.extend(_report_log_entries(payload))
                         await ws.send_json(payload)
                     finally:
@@ -242,21 +454,88 @@ async def websocket_endpoint(ws: WebSocket):
                             await ws.send_json({"type": "report_created", "data": {"report": report}})
                         except Exception:
                             pass
+                        replayable_steps = [
+                            step for step in result.get("steps", [])
+                            if step.get("action_raw")
+                            and step.get("action_type") not in {"verify", "screenshot"}
+                        ]
+                        if result.get("success") and not result.get("from_cache") and replayable_steps:
+                            completion_id = uuid.uuid4().hex
+                            pending_completions[completion_id] = {
+                                "task_description": t,
+                                "optimized_task": result.get("optimized_task", t),
+                                "steps": replayable_steps,
+                                "team_id": team,
+                                "worker_id": worker_id,
+                            }
+                            try:
+                                await ws.send_json({
+                                    "type": "save_prompt",
+                                    "data": {
+                                        "completion_id": completion_id,
+                                        "worker_id": worker_id,
+                                        "task_description": t,
+                                        "step_count": len(replayable_steps),
+                                    },
+                                })
+                            except Exception:
+                                pending_completions.pop(completion_id, None)
                         if current_agents.get(worker_id) is a:
                             current_agents.pop(worker_id, None)
                         if running_tasks.get(worker_id) is asyncio.current_task():
                             running_tasks.pop(worker_id, None)
+                        await worker_registry.release_control(worker_id, control_owner_id)
 
+                agents_to_start = []
                 for worker_id in target_worker_ids:
                     desktop_session = None if worker_id == "local" else RemoteDesktopSession(worker_registry, worker_id)
-                    agent = ComputerUseAgent(on_status=lambda payload: asyncio.sleep(0), mode=msg.get("mode"), desktop_session=desktop_session)
+                    agent = ComputerUseAgent(on_status=lambda _payload: asyncio.sleep(0), mode=msg.get("mode"), desktop_session=desktop_session)
                     current_agents[worker_id] = agent
+                    agents_to_start.append((worker_id, agent))
+                await ws.send_json({"type": "parallel_task_started", "data": {"worker_ids": target_worker_ids}})
+                for worker_id, agent in agents_to_start:
                     running_tasks[worker_id] = asyncio.create_task(_run_agent_task(
                         worker_id, agent, task_text, team_id,
                         msg.get("max_iterations", settings.MAX_ITERATIONS),
                         msg.get("max_retries", settings.MAX_RETRIES_PER_STEP),
+                        execution_owner_id,
                     ))
-                await ws.send_json({"type": "parallel_task_started", "data": {"worker_ids": target_worker_ids}})
+
+            elif action == "save_completion":
+                completion_id = str(msg.get("completion_id", ""))
+                candidate = pending_completions.get(completion_id)
+                if not candidate:
+                    await ws.send_json({"type": "memory_save_error", "data": {"message": "Save request expired"}})
+                    continue
+                if not team_exists(candidate["team_id"]):
+                    await ws.send_json({"type": "memory_save_error", "data": {
+                        "completion_id": completion_id,
+                        "message": "The selected team no longer exists",
+                    }})
+                    continue
+                try:
+                    record = save_replay_task(**{
+                        key: candidate[key]
+                        for key in ("task_description", "optimized_task", "steps", "team_id")
+                    })
+                    pending_completions.pop(completion_id, None)
+                    await ws.send_json({
+                        "type": "memory_saved",
+                        "data": {"completion_id": completion_id, "task": record},
+                    })
+                except Exception as e:
+                    await ws.send_json({"type": "memory_save_error", "data": {
+                        "completion_id": completion_id,
+                        "message": str(e),
+                    }})
+
+            elif action == "discard_completion":
+                completion_id = str(msg.get("completion_id", ""))
+                pending_completions.pop(completion_id, None)
+                await ws.send_json({
+                    "type": "memory_discarded",
+                    "data": {"completion_id": completion_id},
+                })
 
             elif action == "get_tasks":
                 team_id = msg.get("team_id") or DEFAULT_TEAM_ID
@@ -286,3 +565,7 @@ async def websocket_endpoint(ws: WebSocket):
             await ws.send_json({"type": "error", "data": {"message": str(e)}})
         except Exception:
             pass
+    finally:
+        for peer_id in list(media_peers):
+            await close_media_peer(peer_id)
+        await worker_registry.release_all_control(controller_id)

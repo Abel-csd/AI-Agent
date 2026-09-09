@@ -325,17 +325,5 @@
     },
     "created_at": "2026-05-21T02:08:36.721059",
     "success_count": 1
-  },
-  {
-    "task_id": "1994d1de23e25bed",
-    "task_description": "333555",
-    "optimized_task": "",
-    "steps": [],
-    "metadata": {},
-    "team_id": "shared",
-    "created_at": "2026-07-29T08:57:28.293923",
-    "success_count": 0,
-    "created_manually": true,
-    "updated_at": "2026-07-29T08:57:33.127116"
   }
 ]

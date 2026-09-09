@@ -69,7 +69,25 @@ powershell -ExecutionPolicy Bypass -File .\start_remote_worker.ps1
 
 5. 在控制平台浏览器打开 `http://localhost:8000`，进入 Agent 页面，点击 Target machines 的 Refresh。勾选已连接的目标电脑，输入任务后点击 Start；各机器的最新画面会显示在屏幕网格中。
 
-## 三、使用限制与排查
+## 三、WebRTC 实时画面
+
+远端画面优先通过 WebRTC 从 worker 直接传给浏览器；鼠标和键盘控制仍通过已认证的
+WebSocket 控制通道发送。若浏览器不支持 WebRTC、协商失败或网络不允许建立媒体连接，
+界面会自动切换到 JPEG 画面，不需要手动操作。
+
+- 同一局域网通常不需要额外配置，但浏览器电脑与目标机器必须允许 WebRTC 的 UDP 流量。
+- Windows Defender 防火墙首次询问时，应允许 worker 使用的 Python 在专用网络通信。
+- 跨 NAT、VPN 或严格企业防火墙时应部署 TURN。控制平台的 `.env` 可通过标准
+     `RTCIceServer` JSON 同时配置浏览器和 worker：
+
+```dotenv
+WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.example.com:3478"},{"urls":"turn:turn.example.com:3478","username":"agent","credential":"replace-me"}]
+```
+
+TURN 凭据会发送给已打开控制页面的浏览器，因此应使用短期凭据，并通过 HTTPS/WSS 访问
+控制平台。修改配置或安装 WebRTC 依赖后，需要重启控制平台和所有 worker。
+
+## 四、使用限制与排查
 
 - worker 必须在目标机器的**已登录桌面会话**中运行。若用 Windows 服务、锁屏会话或 RDP 断开后的非交互会话运行，`pyautogui` 可能无法看到或操作正确桌面。
 - 目标机器的屏幕必须保持可用；锁屏、睡眠和安全桌面弹窗会阻止截图或自动化操作。
@@ -208,6 +226,7 @@ pip install -r requirements.txt
 | `pyperclip` | 非 ASCII 文本（中文等）通过剪贴板输入 |
 | `azure-identity` | Azure AD 认证（`AUTH_METHOD=aad` 时使用） |
 | `python-dotenv` | 从 `.env` 加载配置 |
+| `aiortc` + `av` | WebRTC 桌面视频与视频帧编码；协商失败时自动回退到 JPEG |
 
 ### 2. 配置
 
@@ -217,6 +236,9 @@ pip install -r requirements.txt
 # ── Azure OpenAI 公共配置 ──────────────────────────────────
 AZURE_OPENAI_ENDPOINT=https://<your-resource>.openai.azure.com
 AZURE_OPENAI_API_KEY=<your-api-key>
+
+# 使用 Azure OpenAI Responses API 原生 token delta 流式传输
+STREAM_RESPONSES=true
 
 # 认证方式: key（API Key）或 aad（Azure AD / DefaultAzureCredential）
 AUTH_METHOD=key
