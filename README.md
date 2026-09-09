@@ -82,7 +82,7 @@ worker 会主动向控制平台发起连接。请勿暴露未认证的控制平�
 
 # AI Computer Use Agent
 
-基于 Azure OpenAI 的智能自动化代理，支持 `computer-use-preview`（CUA）和 `GPT-5.4` 两种模型。
+基于 Azure OpenAI 的智能自动化代理，支持 `computer-use-preview`（CUA）、`GPT-5.4`、`GPT-5.6 Luna/Terra/Sol` 和 `GPT-6 Astra`。
 通过原生屏幕截图 (mss) + 鼠标键盘控制 (pyautogui) 直接操作操作系统 UI，无需依赖 Playwright 或任何浏览器自动化工具。
 
 ## 📋 架构概览
@@ -234,8 +234,24 @@ GPT54_REASONING_EFFORT=medium     # low / medium / high
 GPT54_COST_INPUT_PER_M=2.5
 GPT54_COST_OUTPUT_PER_M=15.0
 
+# ── 新增 GPT Computer 模型（值为 Azure deployment name）────────────
+GPT56_LUNA_MODEL=gpt-5.6-luna
+GPT56_TERRA_MODEL=gpt-5.6-terra
+GPT56_SOL_MODEL=gpt-5.6-sol
+GPT6_ASTRA_MODEL=gpt-6-astra
+
+# 每个模型默认使用 short 价格；长上下文部署请改成 long。
+GPT56_LUNA_CONTEXT_TIER=short
+GPT56_TERRA_CONTEXT_TIER=short
+GPT56_SOL_CONTEXT_TIER=short
+GPT6_ASTRA_CONTEXT_TIER=short
+
+# 可选：每个模型也支持独立的 API_VERSION 和 REASONING_EFFORT。
+# 例如：GPT56_LUNA_API_VERSION=2025-04-01-preview
+#       GPT56_LUNA_REASONING_EFFORT=medium
+
 # ── 模型选择 ────────────────────────────────────────────────
-MODEL_MODE=cua                    # cua 或 gpt54（前端下拉框可覆盖）
+MODEL_MODE=cua                    # cua / gpt54 / gpt5.6luna / gpt5.6terra / gpt5.6sol / gpt6astra
 
 # ── 屏幕 & 环境 ───────────────────────────────────────────
 DISPLAY_WIDTH=1920
@@ -252,6 +268,21 @@ PORT=8000
 ```
 
 > **必填项**：`AZURE_OPENAI_ENDPOINT`、`AZURE_OPENAI_API_KEY`（或改用 `AUTH_METHOD=aad`）
+
+### 新模型价格（USD / 100 万 tokens）
+
+| 模型 | 上下文 | Input | Cached Input | Cache writes | Output |
+|------|--------|------:|-------------:|-------------:|-------:|
+| GPT-5.6 Luna | Short | $0.20 | $0.02 | $0.25 | $1.20 |
+| GPT-5.6 Luna | Long | $0.40 | $0.04 | $0.50 | $1.80 |
+| GPT-5.6 Terra | Short | $2.00 | $0.20 | $2.50 | $12.00 |
+| GPT-5.6 Terra | Long | $4.00 | $0.40 | $5.00 | $18.00 |
+| GPT-5.6 Sol | Short | $5.00 | $0.50 | $6.25 | $30.00 |
+| GPT-5.6 Sol | Long | $10.00 | $1.00 | $12.50 | $45.00 |
+| GPT-6 Astra Standard | Short | $10.00 | $1.00 | $12.50 | $50.00 |
+| GPT-6 Astra Standard | Long | $20.00 | $2.00 | $25.00 | $75.00 |
+
+Agent 会读取 API usage 中的 cached/cache-write token 明细并按对应价格分类计算。上下文价格档位由各模型的 `*_CONTEXT_TIER` 环境变量选择，默认是 `short`。
 
 ### 3. 启动
 

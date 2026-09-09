@@ -6,7 +6,7 @@
 let ws = null;
 let isRunning = false;
 let currentStepCount = 0;
-let currentMode = "cua"; // "cua" | "gpt54"
+let currentMode = "cua";
 let teams = [];
 let selectedTeamId = "shared";
 let editingTestCase = null;
@@ -327,6 +327,7 @@ function stopStream() {
     }
     machineScreenGrid.hidden = true;
     machineScreenGrid.innerHTML = "";
+    delete machineScreenGrid.dataset.workerIds;
     screenshotPlaceholder.style.display = "flex";
 }
 
@@ -363,7 +364,13 @@ function renderMachineScreens() {
     screenshotPlaceholder.style.display = "none";
     machineScreenGrid.hidden = false;
     const visibleWorkerIds = screenWorkers.map((worker) => worker.worker_id).join("|");
-    if (machineScreenGrid.dataset.workerIds !== visibleWorkerIds) {
+    const renderedWorkerIds = [...machineScreenGrid.querySelectorAll("img[data-worker-id]")]
+        .map((image) => image.dataset.workerId)
+        .join("|");
+    if (
+        machineScreenGrid.dataset.workerIds !== visibleWorkerIds
+        || renderedWorkerIds !== visibleWorkerIds
+    ) {
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
@@ -440,6 +447,10 @@ function initLogResizer() {
 
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
+    if (isRunning) {
+        addLog("⚠️ A task is already running or stopping", "warning");
+        return;
+    }
     const task = taskInput.value.trim();
     if (!task) {
         addLog("⚠️ Please enter a task description", "warning");

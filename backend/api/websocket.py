@@ -205,7 +205,12 @@ async def websocket_endpoint(ws: WebSocket):
                         result = {"success": False, "steps": [], "message": "Task was forcibly cancelled", "total_cost_usd": 0.0}
                         payload = {
                             "type": "complete",
-                            "data": {"success": False, "message": "Task was forcibly cancelled", "total_steps": 0},
+                            "data": {
+                                "success": False,
+                                "message": "Task was forcibly cancelled",
+                                "total_steps": 0,
+                                "worker_id": worker_id,
+                            },
                         }
                         execution_logs.extend(_report_log_entries(payload))
                         await ws.send_json(payload)
@@ -237,8 +242,10 @@ async def websocket_endpoint(ws: WebSocket):
                             await ws.send_json({"type": "report_created", "data": {"report": report}})
                         except Exception:
                             pass
-                        current_agents.pop(worker_id, None)
-                        running_tasks.pop(worker_id, None)
+                        if current_agents.get(worker_id) is a:
+                            current_agents.pop(worker_id, None)
+                        if running_tasks.get(worker_id) is asyncio.current_task():
+                            running_tasks.pop(worker_id, None)
 
                 for worker_id in target_worker_ids:
                     desktop_session = None if worker_id == "local" else RemoteDesktopSession(worker_registry, worker_id)

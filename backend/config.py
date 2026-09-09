@@ -18,7 +18,7 @@ class Settings:
     CUA_COST_INPUT_PER_M: float = float(os.getenv("CUA_COST_INPUT_PER_M", "3.0"))
     CUA_COST_OUTPUT_PER_M: float = float(os.getenv("CUA_COST_OUTPUT_PER_M", "12.0"))
 
-    # ────────── Model mode: "cua" (computer-use-preview) or "gpt54" (gpt-5.4) ──────────
+    # ────────── Main model selection ──────────
     MODEL_MODE: str = os.getenv("MODEL_MODE", "cua")
 
     # GPT-5.4 settings (used when MODEL_MODE="gpt54")
@@ -29,6 +29,62 @@ class Settings:
     # Pricing for gpt-5.4 (USD per 1 million tokens)
     GPT54_COST_INPUT_PER_M: float = float(os.getenv("GPT54_COST_INPUT_PER_M", "2.5"))
     GPT54_COST_OUTPUT_PER_M: float = float(os.getenv("GPT54_COST_OUTPUT_PER_M", "15.0"))
+
+    # GPT-5.6 Luna settings (Azure deployment name defaults to the user-created name)
+    GPT56_LUNA_MODEL: str = os.getenv("GPT56_LUNA_MODEL", "gpt-5.6-luna")
+    GPT56_LUNA_API_VERSION: str = os.getenv("GPT56_LUNA_API_VERSION", GPT54_API_VERSION)
+    GPT56_LUNA_REASONING_EFFORT: str = os.getenv("GPT56_LUNA_REASONING_EFFORT", "medium")
+    GPT56_LUNA_CONTEXT_TIER: str = os.getenv("GPT56_LUNA_CONTEXT_TIER", "short").lower()
+    GPT56_LUNA_SHORT_COST_INPUT_PER_M: float = 0.20
+    GPT56_LUNA_SHORT_COST_CACHED_INPUT_PER_M: float = 0.02
+    GPT56_LUNA_SHORT_COST_CACHE_WRITE_PER_M: float = 0.25
+    GPT56_LUNA_SHORT_COST_OUTPUT_PER_M: float = 1.20
+    GPT56_LUNA_LONG_COST_INPUT_PER_M: float = 0.40
+    GPT56_LUNA_LONG_COST_CACHED_INPUT_PER_M: float = 0.04
+    GPT56_LUNA_LONG_COST_CACHE_WRITE_PER_M: float = 0.50
+    GPT56_LUNA_LONG_COST_OUTPUT_PER_M: float = 1.80
+
+    # GPT-5.6 Terra settings
+    GPT56_TERRA_MODEL: str = os.getenv("GPT56_TERRA_MODEL", "gpt-5.6-terra")
+    GPT56_TERRA_API_VERSION: str = os.getenv("GPT56_TERRA_API_VERSION", GPT54_API_VERSION)
+    GPT56_TERRA_REASONING_EFFORT: str = os.getenv("GPT56_TERRA_REASONING_EFFORT", "medium")
+    GPT56_TERRA_CONTEXT_TIER: str = os.getenv("GPT56_TERRA_CONTEXT_TIER", "short").lower()
+    GPT56_TERRA_SHORT_COST_INPUT_PER_M: float = 2.00
+    GPT56_TERRA_SHORT_COST_CACHED_INPUT_PER_M: float = 0.20
+    GPT56_TERRA_SHORT_COST_CACHE_WRITE_PER_M: float = 2.50
+    GPT56_TERRA_SHORT_COST_OUTPUT_PER_M: float = 12.00
+    GPT56_TERRA_LONG_COST_INPUT_PER_M: float = 4.00
+    GPT56_TERRA_LONG_COST_CACHED_INPUT_PER_M: float = 0.40
+    GPT56_TERRA_LONG_COST_CACHE_WRITE_PER_M: float = 5.00
+    GPT56_TERRA_LONG_COST_OUTPUT_PER_M: float = 18.00
+
+    # GPT-5.6 Sol settings
+    GPT56_SOL_MODEL: str = os.getenv("GPT56_SOL_MODEL", "gpt-5.6-sol")
+    GPT56_SOL_API_VERSION: str = os.getenv("GPT56_SOL_API_VERSION", GPT54_API_VERSION)
+    GPT56_SOL_REASONING_EFFORT: str = os.getenv("GPT56_SOL_REASONING_EFFORT", "medium")
+    GPT56_SOL_CONTEXT_TIER: str = os.getenv("GPT56_SOL_CONTEXT_TIER", "short").lower()
+    GPT56_SOL_SHORT_COST_INPUT_PER_M: float = 5.00
+    GPT56_SOL_SHORT_COST_CACHED_INPUT_PER_M: float = 0.50
+    GPT56_SOL_SHORT_COST_CACHE_WRITE_PER_M: float = 6.25
+    GPT56_SOL_SHORT_COST_OUTPUT_PER_M: float = 30.00
+    GPT56_SOL_LONG_COST_INPUT_PER_M: float = 10.00
+    GPT56_SOL_LONG_COST_CACHED_INPUT_PER_M: float = 1.00
+    GPT56_SOL_LONG_COST_CACHE_WRITE_PER_M: float = 12.50
+    GPT56_SOL_LONG_COST_OUTPUT_PER_M: float = 45.00
+
+    # GPT-6 Astra settings
+    GPT6_ASTRA_MODEL: str = os.getenv("GPT6_ASTRA_MODEL", "gpt-6-astra")
+    GPT6_ASTRA_API_VERSION: str = os.getenv("GPT6_ASTRA_API_VERSION", GPT54_API_VERSION)
+    GPT6_ASTRA_REASONING_EFFORT: str = os.getenv("GPT6_ASTRA_REASONING_EFFORT", "medium")
+    GPT6_ASTRA_CONTEXT_TIER: str = os.getenv("GPT6_ASTRA_CONTEXT_TIER", "short").lower()
+    GPT6_ASTRA_SHORT_COST_INPUT_PER_M: float = 10.00
+    GPT6_ASTRA_SHORT_COST_CACHED_INPUT_PER_M: float = 1.00
+    GPT6_ASTRA_SHORT_COST_CACHE_WRITE_PER_M: float = 12.50
+    GPT6_ASTRA_SHORT_COST_OUTPUT_PER_M: float = 50.00
+    GPT6_ASTRA_LONG_COST_INPUT_PER_M: float = 20.00
+    GPT6_ASTRA_LONG_COST_CACHED_INPUT_PER_M: float = 2.00
+    GPT6_ASTRA_LONG_COST_CACHE_WRITE_PER_M: float = 25.00
+    GPT6_ASTRA_LONG_COST_OUTPUT_PER_M: float = 75.00
 
     # ────────── Auth method: "key" or "aad" (Azure AD / DefaultAzureCredential) ──────────
     AUTH_METHOD: str = os.getenv("AUTH_METHOD", "key")

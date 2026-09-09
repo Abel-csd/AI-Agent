@@ -41,8 +41,23 @@ def _parse_response_output(
     if usage:
         inp = getattr(usage, "input_tokens", 0) or 0
         out = getattr(usage, "output_tokens", 0) or 0
+        input_details = getattr(usage, "input_tokens_details", None)
+        cached_in = getattr(input_details, "cached_tokens", 0) or 0
+        cache_write = (
+            getattr(input_details, "cache_write_tokens", 0)
+            or getattr(input_details, "cache_creation_tokens", 0)
+            or getattr(usage, "cache_creation_input_tokens", 0)
+            or 0
+        )
         usage_str = cost_tracker.add_execution_tokens(
-            inp, out, strategy.cost_input_per_m, strategy.cost_output_per_m
+            inp,
+            out,
+            strategy.cost_input_per_m,
+            strategy.cost_output_per_m,
+            cached_input_tokens=cached_in,
+            cache_write_tokens=cache_write,
+            cost_cached_input_per_m=strategy.cost_cached_input_per_m,
+            cost_cache_write_per_m=strategy.cost_cache_write_per_m,
         )
     raw_output_parts.append(f"Status: {resp_status}{usage_str}")
 

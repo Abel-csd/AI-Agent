@@ -54,19 +54,37 @@ class CostTracker:
         out: int,
         cost_input_per_m: float,
         cost_output_per_m: float,
+        cached_input_tokens: int = 0,
+        cache_write_tokens: int = 0,
+        cost_cached_input_per_m: float | None = None,
+        cost_cache_write_per_m: float | None = None,
     ) -> str:
         """
         Accumulate execution-loop token usage and return a formatted usage string
         suitable for embedding in log lines.
         """
-        cost_in  = CostTracker.compute_cost(inp, 0, cost_input_per_m, 0)
+        cached_input_tokens = max(0, min(cached_input_tokens, inp))
+        cache_write_tokens = max(0, min(cache_write_tokens, inp - cached_input_tokens))
+        regular_input_tokens = inp - cached_input_tokens - cache_write_tokens
+        cached_rate = cost_input_per_m if cost_cached_input_per_m is None else cost_cached_input_per_m
+        cache_write_rate = cost_input_per_m if cost_cache_write_per_m is None else cost_cache_write_per_m
+        cost_regular_in = CostTracker.compute_cost(regular_input_tokens, 0, cost_input_per_m, 0)
+        cost_cached_in = CostTracker.compute_cost(cached_input_tokens, 0, cached_rate, 0)
+        cost_cache_write = CostTracker.compute_cost(cache_write_tokens, 0, cache_write_rate, 0)
+        cost_in = cost_regular_in + cost_cached_in + cost_cache_write
         cost_out = CostTracker.compute_cost(0, out, 0, cost_output_per_m)
         cost_total = cost_in + cost_out
         self.ai_total_input_tokens += inp
         self.ai_total_output_tokens += out
         self.ai_total_cost_usd += cost_total
+        cache_detail = ""
+        if cached_input_tokens or cache_write_tokens:
+            cache_detail = (
+                f" [regular={regular_input_tokens}, cached={cached_input_tokens}, "
+                f"cache_write={cache_write_tokens}]"
+            )
         return (
-            f"  |  tokens: input={inp} (${cost_in:.4f}) "
+            f"  |  tokens: input={inp} (${cost_in:.4f}){cache_detail} "
             f"output={out} (${cost_out:.4f}) "
             f"total={inp + out} (${cost_total:.4f}) "
             f"[running total: ${self.ai_total_cost_usd:.4f}]"

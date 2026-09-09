@@ -71,6 +71,16 @@ class ModelStrategy(ABC):
     def cost_output_per_m(self) -> float:
         """USD cost per 1 million output tokens."""
 
+    @property
+    def cost_cached_input_per_m(self) -> float:
+        """USD cost per 1 million cached input tokens."""
+        return self.cost_input_per_m
+
+    @property
+    def cost_cache_write_per_m(self) -> float:
+        """USD cost per 1 million cache-write tokens."""
+        return self.cost_input_per_m
+
     # ── Action pipeline ────────────────────────────────────
 
     @abstractmethod
@@ -218,13 +228,31 @@ class CUAStrategy(ModelStrategy):
         return action_to_dict(action)
 
 
-# ──────────────────────── GPT-5.4 strategy ───────────────────────────
+# ──────────────────────── GPT computer strategies ───────────────────
 
-class GPT54Strategy(ModelStrategy):
-    """Strategy for the GPT-5.4 (gpt54) model."""
+class GPTComputerStrategy(ModelStrategy):
+    """Shared strategy for GPT deployments that expose the computer tool."""
 
-    def __init__(self):
-        self._client = create_openai_client(api_version=settings.GPT54_API_VERSION)
+    def __init__(
+        self,
+        *,
+        model: str,
+        label: str,
+        api_version: str,
+        reasoning_effort: str,
+        cost_input_per_m: float,
+        cost_cached_input_per_m: float = 0.0,
+        cost_cache_write_per_m: float = 0.0,
+        cost_output_per_m: float,
+    ):
+        self._model = model
+        self._label = label
+        self._reasoning_effort = reasoning_effort
+        self._cost_input_per_m = cost_input_per_m
+        self._cost_cached_input_per_m = cost_cached_input_per_m
+        self._cost_cache_write_per_m = cost_cache_write_per_m
+        self._cost_output_per_m = cost_output_per_m
+        self._client = create_openai_client(api_version=api_version)
 
     @property
     def client(self):
@@ -232,11 +260,11 @@ class GPT54Strategy(ModelStrategy):
 
     @property
     def model(self) -> str:
-        return settings.GPT54_MODEL
+        return self._model
 
     @property
     def mode_label(self) -> str:
-        return f"GPT-5.4 ({settings.GPT54_MODEL})"
+        return f"{self._label} ({self._model})"
 
     @property
     def tool_definitions(self) -> list:
@@ -244,15 +272,23 @@ class GPT54Strategy(ModelStrategy):
 
     @property
     def reasoning_param(self) -> dict:
-        return {"effort": settings.GPT54_REASONING_EFFORT, "summary": "concise"}
+        return {"effort": self._reasoning_effort, "summary": "concise"}
 
     @property
     def cost_input_per_m(self) -> float:
-        return settings.GPT54_COST_INPUT_PER_M
+        return self._cost_input_per_m
 
     @property
     def cost_output_per_m(self) -> float:
-        return settings.GPT54_COST_OUTPUT_PER_M
+        return self._cost_output_per_m
+
+    @property
+    def cost_cached_input_per_m(self) -> float:
+        return self._cost_cached_input_per_m
+
+    @property
+    def cost_cache_write_per_m(self) -> float:
+        return self._cost_cache_write_per_m
 
     async def run_computer_call(
         self, computer_call, executor, step_index, action_reason,
@@ -321,6 +357,22 @@ class GPT54Strategy(ModelStrategy):
         return vars(action)
 
 
+class GPT54Strategy(GPTComputerStrategy):
+    """Strategy for the GPT-5.4 (gpt54) model."""
+
+    def __init__(self):
+        super().__init__(
+            model=settings.GPT54_MODEL,
+            label="GPT-5.4",
+            api_version=settings.GPT54_API_VERSION,
+            reasoning_effort=settings.GPT54_REASONING_EFFORT,
+            cost_input_per_m=settings.GPT54_COST_INPUT_PER_M,
+            cost_cached_input_per_m=settings.GPT54_COST_INPUT_PER_M,
+            cost_cache_write_per_m=settings.GPT54_COST_INPUT_PER_M,
+            cost_output_per_m=settings.GPT54_COST_OUTPUT_PER_M,
+        )
+
+
 # ──────────────────────── Factory ────────────────────────────────────
 
 def create_model_strategy(mode: str) -> ModelStrategy:
@@ -329,8 +381,52 @@ def create_model_strategy(mode: str) -> ModelStrategy:
 
     Parameters
     ----------
-    mode : "cua" or "gpt54"
+    mode : registered model mode from the Agent model selector
     """
-    if mode == "gpt54":
+    normalized_mode = mode.strip().lower()
+    if normalized_mode == "cua":
+        return CUAStrategy()
+    if normalized_mode == "gpt54":
         return GPT54Strategy()
-    return CUAStrategy()
+
+    model_configs = {
+        "gpt5.6luna": (
+            settings.GPT56_LUNA_MODEL, "GPT-5.6 Luna", settings.GPT56_LUNA_API_VERSION,
+            settings.GPT56_LUNA_REASONING_EFFORT, settings.GPT56_LUNA_CONTEXT_TIER,
+            "GPT56_LUNA",
+        ),
+        "gpt5.6terra": (
+            settings.GPT56_TERRA_MODEL, "GPT-5.6 Terra", settings.GPT56_TERRA_API_VERSION,
+            settings.GPT56_TERRA_REASONING_EFFORT, settings.GPT56_TERRA_CONTEXT_TIER,
+            "GPT56_TERRA",
+        ),
+        "gpt5.6sol": (
+            settings.GPT56_SOL_MODEL, "GPT-5.6 Sol", settings.GPT56_SOL_API_VERSION,
+            settings.GPT56_SOL_REASONING_EFFORT, settings.GPT56_SOL_CONTEXT_TIER,
+            "GPT56_SOL",
+        ),
+        "gpt6astra": (
+            settings.GPT6_ASTRA_MODEL, "GPT-6 Astra", settings.GPT6_ASTRA_API_VERSION,
+            settings.GPT6_ASTRA_REASONING_EFFORT, settings.GPT6_ASTRA_CONTEXT_TIER,
+            "GPT6_ASTRA",
+        ),
+    }
+    config = model_configs.get(normalized_mode)
+    if config is None:
+        supported = ", ".join(("cua", "gpt54", *model_configs))
+        raise ValueError(f"Unsupported model mode '{mode}'. Supported modes: {supported}")
+
+    model, label, api_version, effort, context_tier, setting_prefix = config
+    if context_tier not in {"short", "long"}:
+        raise ValueError(f"Invalid context tier '{context_tier}' for {mode}; use 'short' or 'long'")
+    price_prefix = f"{setting_prefix}_{context_tier.upper()}_COST"
+    return GPTComputerStrategy(
+        model=model,
+        label=f"{label} {context_tier} context",
+        api_version=api_version,
+        reasoning_effort=effort,
+        cost_input_per_m=getattr(settings, f"{price_prefix}_INPUT_PER_M"),
+        cost_cached_input_per_m=getattr(settings, f"{price_prefix}_CACHED_INPUT_PER_M"),
+        cost_cache_write_per_m=getattr(settings, f"{price_prefix}_CACHE_WRITE_PER_M"),
+        cost_output_per_m=getattr(settings, f"{price_prefix}_OUTPUT_PER_M"),
+    )
