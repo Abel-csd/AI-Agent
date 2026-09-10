@@ -306,21 +306,25 @@ async def websocket_endpoint(ws: WebSocket):
                                 pass
                     await ws.send_json({
                         "type": "status",
-                        "data": {"status": "cancelling", "message": "Cancelling task..."},
+                        "data": {
+                            "status": "cancelling",
+                            "message": "Cancelling task...",
+                            "worker_id": target_worker_ids[0] if len(target_worker_ids) == 1 else None,
+                        },
                     })
                 else:
                     await ws.send_json({"type": "error", "data": {"message": "No task is currently running"}})
 
             elif action == "run_task":
-                for agent in current_agents.values():
-                    agent.cancel()
-
                 task_text = msg.get("task", "").strip()
+                target_worker_ids = msg.get("target_worker_ids") or ["local"]
+                requested_worker_id = target_worker_ids[0] if len(target_worker_ids) == 1 else None
                 if not task_text:
                     await ws.send_json({"type": "error", "data": {
                         "message": "Task description cannot be empty",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
                     }})
                     continue
 
@@ -330,15 +334,25 @@ async def websocket_endpoint(ws: WebSocket):
                         "message": "Selected team no longer exists",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
                     }})
                     continue
 
-                target_worker_ids = msg.get("target_worker_ids") or ["local"]
                 if len(target_worker_ids) != 1:
                     await ws.send_json({"type": "error", "data": {
                         "message": "Select exactly one target machine",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
+                    }})
+                    continue
+                already_running_ids = [worker_id for worker_id in target_worker_ids if worker_id in current_agents]
+                if already_running_ids:
+                    await ws.send_json({"type": "error", "data": {
+                        "message": f"A task is already running on: {', '.join(already_running_ids)}",
+                        "action": "run_task",
+                        "code": "RUN_REJECTED",
+                        "worker_id": already_running_ids[0],
                     }})
                     continue
                 online_worker_ids = {worker["worker_id"] for worker in await worker_registry.list_workers()}
@@ -348,6 +362,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "message": f"Target machine is offline: {', '.join(invalid_worker_ids)}",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
                     }})
                     continue
                 controlled_worker_ids = [
@@ -359,6 +374,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "message": f"Target machine is under manual control: {', '.join(controlled_worker_ids)}",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
                     }})
                     continue
                 for worker_id in target_worker_ids:
@@ -372,6 +388,7 @@ async def websocket_endpoint(ws: WebSocket):
                         "message": "Target machine control is currently unavailable",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
+                        "worker_id": requested_worker_id,
                     }})
                     continue
 
@@ -522,20 +539,28 @@ async def websocket_endpoint(ws: WebSocket):
                     pending_completions.pop(completion_id, None)
                     await ws.send_json({
                         "type": "memory_saved",
-                        "data": {"completion_id": completion_id, "task": record},
+                        "data": {
+                            "completion_id": completion_id,
+                            "task": record,
+                            "worker_id": candidate["worker_id"],
+                        },
                     })
                 except Exception as e:
                     await ws.send_json({"type": "memory_save_error", "data": {
                         "completion_id": completion_id,
+                        "worker_id": candidate["worker_id"],
                         "message": str(e),
                     }})
 
             elif action == "discard_completion":
                 completion_id = str(msg.get("completion_id", ""))
-                pending_completions.pop(completion_id, None)
+                candidate = pending_completions.pop(completion_id, None)
                 await ws.send_json({
                     "type": "memory_discarded",
-                    "data": {"completion_id": completion_id},
+                    "data": {
+                        "completion_id": completion_id,
+                        "worker_id": candidate.get("worker_id") if candidate else None,
+                    },
                 })
 
             elif action == "get_tasks":

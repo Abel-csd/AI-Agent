@@ -37,6 +37,10 @@ let frameStreamGeneration = 0;
 let remotePeerConnection = null;
 let remotePeerId = null;
 let remotePeerTimeout = null;
+let remoteFrameWatchdog = null;
+let streamRecoveryTimer = null;
+let streamRecoveryAttempt = 0;
+let frameRefreshFailureCount = 0;
 let usingFrameFallback = false;
 let webRTCConfiguration = null;
 const framePreviewTabId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
@@ -161,18 +165,12 @@ function handleServerMessage(msg) {
 
         case "ai_message":
             if (data.messages) {
-                enqueueConversationRender(async () => {
-                    for (const message of data.messages) {
-                        await addActivity(message, "ai", data.worker_id);
-                    }
-                });
+                data.messages.forEach((message) => addWorkerLog(message, "ai", data.worker_id));
             }
             break;
 
         case "reasoning":
-            if (data.messages) {
-                enqueueConversationRender(() => renderThinking(data));
-            }
+            // Reasoning is also present in the machine's Activity stream.
             break;
 
         case "assistant_output":
@@ -182,21 +180,21 @@ function handleServerMessage(msg) {
             break;
 
         case "reasoning_delta":
-            enqueueConversationRender(() => renderReasoningDelta(data));
+            // The completed reasoning is rendered in Activity.
             break;
 
         case "safety_check":
             if (data.checks) {
                 data.checks.forEach((c) =>
-                    addLog(`⚠️ Safety check [${c.code}]: ${c.message}`, "warning")
+                    addWorkerLog(`⚠️ Safety check [${c.code}]: ${c.message}`, "warning", data.worker_id)
                 );
             }
             break;
 
         case "cached_hit":
-            addLog(`📦 ${data.message}`, "success");
-            addLog(`   Original task: ${data.task_description}`, "info");
-            addLog(`   Steps: ${data.step_count}`, "info");
+            addWorkerLog(`📦 ${data.message}`, "success", data.worker_id);
+            addWorkerLog(`   Original task: ${data.task_description}`, "info", data.worker_id);
+            addWorkerLog(`   Steps: ${data.step_count}`, "info", data.worker_id);
             break;
 
         case "testcase_optimized":
@@ -227,23 +225,23 @@ function handleServerMessage(msg) {
             break;
 
         case "save_prompt":
-            enqueueConversationRender(() => renderSavePrompt(data));
+            renderSavePrompt(data, workerConversationContainer(data.worker_id));
             break;
 
         case "memory_saved":
-            addLog("✅ Test case saved. The next matching run will use Cost Saving replay.", "success");
-            resolveSavePrompt(data.completion_id, "Saved for Cost Saving replay", "saved");
+            addWorkerLog("✅ Test case saved. The next matching run will use Cost Saving replay.", "success", data.worker_id);
+            resolveSavePrompt(data.completion_id, "Saved for Cost Saving replay", "saved", data.worker_id);
             loadSavedTasks();
             break;
 
         case "memory_discarded":
-            addLog("Test case run was not saved.", "info");
-            resolveSavePrompt(data.completion_id, "Not saved", "discarded");
+            addWorkerLog("Test case run was not saved.", "info", data.worker_id);
+            resolveSavePrompt(data.completion_id, "Not saved", "discarded", data.worker_id);
             break;
 
         case "memory_save_error":
-            addLog(`❌ Unable to save test case: ${data.message}`, "error");
-            setInlineSavePromptBusy(data.completion_id, false);
+            addWorkerLog(`❌ Unable to save test case: ${data.message}`, "error", data.worker_id);
+            setInlineSavePromptBusy(data.completion_id, false, "", data.worker_id);
             break;
 
         case "manual_control_state":
@@ -277,6 +275,7 @@ function handleServerMessage(msg) {
             if (data.peer_id === remotePeerId) {
                 console.warn("WebRTC unavailable:", data.message);
                 if (data.fallback) requestFrameFallback();
+                else scheduleStreamRecovery(data.worker_id, 1500);
             }
             break;
 
@@ -287,7 +286,9 @@ function handleServerMessage(msg) {
             break;
 
         case "parallel_task_started":
-            activeWorkerIds = new Set(data.worker_ids || []);
+            (data.worker_ids || []).forEach((workerId) => activeWorkerIds.add(workerId));
+            isRunning = activeWorkerIds.size > 0;
+            updateTaskControls();
             renderMachineScreens();
             break;
 
@@ -316,13 +317,18 @@ function handleStatusUpdate(data) {
     };
 
     const text = statusMap[data.status] || data.status;
-    setStatus("running", text);
-    addLog(`📡 ${text}`, "info");
+    setWorkerStatus(data.worker_id, "running", text);
+    addWorkerLog(`📡 ${text}`, "info", data.worker_id);
 }
 
 function handleStepUpdate(data) {
-    currentStepCount = data.step_index;
-    stepCounter.textContent = data.total_steps
+    const workerId = data.worker_id || selectedWorkerId;
+    const state = workerId === selectedWorkerId ? null : ensureWorkerViewState(workerId);
+    const targetStepCounter = state?.stepCounter || stepCounter;
+    const targetSteps = state?.steps || stepsContainer;
+    if (workerId === selectedWorkerId) currentStepCount = data.step_index;
+    else state.stepCount = data.step_index;
+    targetStepCounter.textContent = data.total_steps
         ? `Step ${data.step_index} / ${data.total_steps}`
         : `Step ${data.step_index}`;
 
@@ -332,40 +338,31 @@ function handleStepUpdate(data) {
     }
 
     // Add step card
-    addStepCard(data);
+    addStepCard(data, targetSteps);
 
     // Log
     const icon = data.success ? "✅" : "❌";
     if (data.is_replay) {
         const label = data.reason || data.action_detail;
-        addLog(`${icon} Step ${data.step_index}: ${label} [Replay]`, data.success ? "success" : "error");
+        addWorkerLog(`${icon} Step ${data.step_index}: ${label} [Replay]`, data.success ? "success" : "error", workerId);
     } else {
-        addLog(`${icon} Step ${data.step_index}: ${data.action_type} - ${data.reason}`, data.success ? "success" : "error");
+        addWorkerLog(`${icon} Step ${data.step_index}: ${data.action_type} - ${data.reason}`, data.success ? "success" : "error", workerId);
     }
 }
 
 function handleComplete(data) {
-    if (data.worker_id) activeWorkerIds.delete(data.worker_id);
-    if (activeWorkerIds.size > 0) {
-        addLog(`Machine ${data.worker_id} finished; ${activeWorkerIds.size} still running`, "info");
-        renderMachineScreens();
-        return;
-    }
-    isRunning = false;
-    stopConversationIdleIndicator();
-    btnRun.disabled = false;
-    btnStop.disabled = true;
-    manualControlButton.disabled = !selectedWorkerId;
-    startStream();
-
+    const workerId = data.worker_id || selectedWorkerId;
+    if (workerId) activeWorkerIds.delete(workerId);
+    isRunning = activeWorkerIds.size > 0;
     if (data.success) {
-        setStatus("complete", `Task complete (${data.total_steps} steps)`);
-        addLog(`🎉 ${data.message}`, "success");
+        setWorkerStatus(workerId, "complete", `Task complete (${data.total_steps} steps)`);
+        addWorkerLog(`🎉 ${data.message}`, "success", workerId);
     } else {
-        setStatus("error", "Task failed");
-        addLog(`💔 ${data.message}`, "error");
+        setWorkerStatus(workerId, "error", "Task failed");
+        addWorkerLog(`💔 ${data.message}`, "error", workerId);
     }
-
+    updateTaskControls();
+    renderMachineScreens();
     // Refresh saved tasks
     loadSavedTasks();
     loadReports();
@@ -376,35 +373,23 @@ function handleFinalResult(data) {
 }
 
 function handleError(data) {
-    addLog(`❌ Error: ${data.message}`, "error");
+    const workerId = data.worker_id || selectedWorkerId;
+    addWorkerLog(`❌ Error: ${data.message}`, "error", workerId);
     if (data.terminal) {
-        if (data.worker_id) activeWorkerIds.delete(data.worker_id);
-        if (activeWorkerIds.size > 0) {
-            addLog(`Machine ${data.worker_id} failed; ${activeWorkerIds.size} still running`, "error");
-            renderMachineScreens();
-            return;
-        }
-        isRunning = false;
-        stopConversationIdleIndicator();
-        activeWorkerIds.clear();
-        btnRun.disabled = false;
-        btnStop.disabled = true;
-        manualControlButton.disabled = !selectedWorkerId;
-        startStream();
-        setStatus("error", data.message || "Task failed");
+        if (workerId) activeWorkerIds.delete(workerId);
+        isRunning = activeWorkerIds.size > 0;
+        setWorkerStatus(workerId, "error", data.message || "Task failed");
+        updateTaskControls();
+        renderMachineScreens();
         loadReports();
         return;
     }
     if (data.code !== "RUN_REJECTED" || data.action !== "run_task") return;
 
-    isRunning = false;
-    stopConversationIdleIndicator();
-    activeWorkerIds.clear();
-    btnRun.disabled = false;
-    btnStop.disabled = true;
-    manualControlButton.disabled = !selectedWorkerId;
-    startStream();
-    setStatus("error", data.message || "Task could not be started");
+    if (workerId) activeWorkerIds.delete(workerId);
+    isRunning = activeWorkerIds.size > 0;
+    setWorkerStatus(workerId, "error", data.message || "Task could not be started");
+    updateTaskControls();
     if (String(data.message || "").includes("Target machine is offline")) {
         loadWorkers();
     }
@@ -452,11 +437,11 @@ function stopConversationIdleIndicator() {
 
 function markConversationActivity() {
     stopConversationIdleIndicator();
-    if (!isRunning) return;
+    if (!selectedWorkerId || !activeWorkerIds.has(selectedWorkerId)) return;
     const epoch = conversationRenderEpoch;
     conversationIdleTimer = setTimeout(() => {
         conversationIdleTimer = null;
-        if (!isRunning || epoch !== conversationRenderEpoch) return;
+        if (!activeWorkerIds.has(selectedWorkerId) || epoch !== conversationRenderEpoch) return;
         removeConversationEmptyState();
         const indicator = document.createElement("div");
         indicator.className = "conversation-idle-thinking";
@@ -480,14 +465,48 @@ function followConversation(force = false) {
     logContainer.scrollTop = logContainer.scrollHeight;
 }
 
-function findSavePrompt(completionId) {
-    return logContainer.querySelector(
+function workerConversationContainer(workerId) {
+    return workerId && workerId !== selectedWorkerId
+        ? ensureWorkerViewState(workerId).conversation
+        : logContainer;
+}
+
+function addWorkerLog(message, level = "info", workerId = selectedWorkerId) {
+    const container = workerConversationContainer(workerId);
+    if (container === logContainer) {
+        markConversationActivity();
+        enqueueConversationRender(() => addActivity(message, level, workerId, container));
+    } else {
+        addActivity(message, level, workerId, container, false);
+    }
+}
+
+function setWorkerStatus(workerId, stateName, text) {
+    if (!workerId || workerId === selectedWorkerId) {
+        setStatus(stateName, text);
+        return;
+    }
+    const state = ensureWorkerViewState(workerId);
+    state.statusIndicator.className = `status-dot status-${stateName}`;
+    state.statusTextElement.textContent = text;
+}
+
+function updateTaskControls() {
+    const selectedRunning = Boolean(selectedWorkerId && activeWorkerIds.has(selectedWorkerId));
+    btnRun.disabled = selectedRunning || !selectedWorkerId;
+    btnStop.disabled = !selectedRunning;
+    manualControlButton.disabled = selectedRunning || !selectedWorkerId;
+    renderWorkerTargets();
+}
+
+function findSavePrompt(completionId, workerId = selectedWorkerId) {
+    return workerConversationContainer(workerId).querySelector(
         `.cost-saving-card[data-completion-id="${CSS.escape(String(completionId || ""))}"]`
     );
 }
 
-function setInlineSavePromptBusy(completionId, isBusy, message = "") {
-    const card = findSavePrompt(completionId);
+function setInlineSavePromptBusy(completionId, isBusy, message = "", workerId = selectedWorkerId) {
+    const card = findSavePrompt(completionId, workerId);
     if (!card) return;
     card.querySelectorAll("button").forEach((button) => {
         button.disabled = isBusy;
@@ -515,8 +534,8 @@ function sendSavePromptChoice(completionId, shouldSave) {
     }));
 }
 
-function resolveSavePrompt(completionId, message, state) {
-    const card = findSavePrompt(completionId);
+function resolveSavePrompt(completionId, message, state, workerId = selectedWorkerId) {
+    const card = findSavePrompt(completionId, workerId);
     if (!card) return;
     card.classList.add(`is-${state}`);
     const actions = card.querySelector(".cost-saving-actions");
@@ -528,8 +547,8 @@ function resolveSavePrompt(completionId, message, state) {
     followConversation(true);
 }
 
-function renderSavePrompt(data) {
-    removeConversationEmptyState();
+function renderSavePrompt(data, container = logContainer) {
+    container.querySelector(".conversation-empty")?.remove();
     const card = document.createElement("section");
     card.className = "cost-saving-card";
     card.dataset.completionId = data.completion_id;
@@ -565,8 +584,8 @@ function renderSavePrompt(data) {
     actions.append(discard, save);
     content.append(eyebrow, title, copy, meta, actions);
     card.append(icon, content);
-    logContainer.appendChild(card);
-    followConversation(true);
+    container.appendChild(card);
+    if (container === logContainer) followConversation(true);
 }
 
 function workerLabel(workerId) {
@@ -765,16 +784,16 @@ function renderAssistantOutputDelta(data) {
     if (wasFollowing) followConversation(true);
 }
 
-function getActivityGroup(workerId) {
+function getActivityGroup(workerId, container = logContainer) {
     const key = workerId || "system";
-    let group = [...logContainer.querySelectorAll(".activity-group")]
-        .find((item) => item.dataset.workerId === key && item === logContainer.lastElementChild);
+    let group = [...container.querySelectorAll(".activity-group")]
+        .find((item) => item.dataset.workerId === key && item === container.lastElementChild);
     if (group) {
         group.open = true;
         return group;
     }
 
-    removeConversationEmptyState();
+    container.querySelector(".conversation-empty")?.remove();
     group = document.createElement("details");
     group.className = "activity-group";
     group.dataset.workerId = key;
@@ -788,14 +807,14 @@ function getActivityGroup(workerId) {
     const entries = document.createElement("div");
     entries.className = "activity-entries";
     group.append(summary, entries);
-    logContainer.appendChild(group);
+    container.appendChild(group);
     return group;
 }
 
-function addActivity(message, level = "info", workerId = "") {
-    activeActivityStream?.finish?.();
-    const wasFollowing = shouldFollowConversation();
-    const group = getActivityGroup(workerId);
+function addActivity(message, level = "info", workerId = "", container = logContainer, animate = true) {
+    if (container === logContainer) activeActivityStream?.finish?.();
+    const wasFollowing = container === logContainer && shouldFollowConversation();
+    const group = getActivityGroup(workerId, container);
     const entry = document.createElement("div");
     entry.className = `activity-entry activity-${level}`;
     const dot = document.createElement("span");
@@ -811,7 +830,8 @@ function addActivity(message, level = "info", workerId = "") {
     group.querySelector(".activity-entries").appendChild(entry);
     group.querySelector("summary small").textContent = String(message).slice(0, 80);
     if (wasFollowing) followConversation(true);
-    entry.streamDone = streamText(text, message, 7);
+    entry.streamDone = animate ? streamText(text, message, 7) : Promise.resolve(text.textContent = message);
+    if (!animate) return entry;
     activeActivityStream = entry.streamDone;
     entry.streamDone.then(() => {
         if (activeActivityStream === entry.streamDone) activeActivityStream = null;
@@ -820,21 +840,20 @@ function addActivity(message, level = "info", workerId = "") {
 }
 
 function addLog(message, level = "info") {
-    markConversationActivity();
-    enqueueConversationRender(() => addActivity(message, level));
+    addWorkerLog(message, level, selectedWorkerId);
 }
 
 function clearLog() {
     resetConversationRenderQueue();
     stopConversationIdleIndicator();
     logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
-    if (isRunning) markConversationActivity();
+    if (activeWorkerIds.has(selectedWorkerId)) markConversationActivity();
 }
 
-function addStepCard(data) {
+function addStepCard(data, container = stepsContainer) {
     // Clear placeholder on first insert
-    if (stepsContainer.querySelector(".empty-hint")) {
-        stepsContainer.innerHTML = "";
+    if (container.querySelector(".empty-hint")) {
+        container.innerHTML = "";
     }
 
     const card = document.createElement("div");
@@ -875,11 +894,14 @@ function addStepCard(data) {
         `;
     }
 
-    stepsContainer.appendChild(card);
-    stepsContainer.scrollTop = stepsContainer.scrollHeight;
+    container.appendChild(card);
+    container.scrollTop = container.scrollHeight;
 }
 
-function startStream() {
+function startStream(isRecovery = false) {
+    clearTimeout(streamRecoveryTimer);
+    streamRecoveryTimer = null;
+    if (!isRecovery) streamRecoveryAttempt = 0;
     stopRemoteMedia();
     if (!selectedWorkerId || document.hidden) return;
     const workerId = selectedWorkerId;
@@ -893,6 +915,34 @@ function startStream() {
     } else {
         requestFrameFallback();
     }
+}
+
+function scheduleStreamRecovery(workerId = selectedWorkerId, delay = 1000) {
+    if (!workerId || workerId !== selectedWorkerId || document.hidden || streamRecoveryTimer) return;
+    const recoveryDelay = delay === 0
+        ? 0
+        : Math.max(delay, Math.min(10000, 1000 * (2 ** streamRecoveryAttempt)));
+    streamRecoveryAttempt += 1;
+    streamRecoveryTimer = setTimeout(() => {
+        streamRecoveryTimer = null;
+        if (workerId !== selectedWorkerId || document.hidden) return;
+        startStream(true);
+    }, recoveryDelay);
+}
+
+function armRemoteFrameWatchdog(workerId, video) {
+    streamRecoveryAttempt = 0;
+    if (streamRecoveryTimer) {
+        clearTimeout(streamRecoveryTimer);
+        streamRecoveryTimer = null;
+    }
+    clearTimeout(remoteFrameWatchdog);
+    remoteFrameWatchdog = setTimeout(() => {
+        if (workerId === selectedWorkerId && video.isConnected && !video.hidden) {
+            console.warn("Remote video stopped producing frames; reconnecting media session");
+            scheduleStreamRecovery(workerId, 0);
+        }
+    }, 5000);
 }
 
 function beginFrameFallback() {
@@ -923,6 +973,9 @@ function stopRemoteMedia() {
     stopFramePolling();
     clearTimeout(remotePeerTimeout);
     remotePeerTimeout = null;
+    clearTimeout(remoteFrameWatchdog);
+    remoteFrameWatchdog = null;
+    frameRefreshFailureCount = 0;
     usingFrameFallback = false;
     const peerId = remotePeerId;
     remotePeerId = null;
@@ -941,6 +994,9 @@ function stopRemoteMedia() {
 }
 
 function stopStream() {
+    clearTimeout(streamRecoveryTimer);
+    streamRecoveryTimer = null;
+    streamRecoveryAttempt = 0;
     stopRemoteMedia();
     revokeMachineFrameUrls();
     machineScreenGrid.hidden = true;
@@ -954,12 +1010,17 @@ function createWorkerViewState() {
     conversation.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Ready to work on your next task</p></div>';
     const steps = document.createElement("div");
     steps.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
+    const stateStatusIndicator = document.createElement("span");
+    stateStatusIndicator.className = "status-dot status-idle";
+    const stateStatusText = document.createElement("span");
+    stateStatusText.textContent = "Ready";
+    const stateStepCounter = document.createElement("span");
     return {
         conversation,
         steps,
-        statusClass: "status-dot status-idle",
-        statusText: "Ready",
-        stepText: "",
+        statusIndicator: stateStatusIndicator,
+        statusTextElement: stateStatusText,
+        stepCounter: stateStepCounter,
         stepCount: 0,
     };
 }
@@ -974,9 +1035,9 @@ function saveSelectedWorkerView() {
     const state = ensureWorkerViewState(selectedWorkerId);
     state.conversation.replaceChildren(...logContainer.childNodes);
     state.steps.replaceChildren(...stepsContainer.childNodes);
-    state.statusClass = statusIndicator.className;
-    state.statusText = statusText.textContent;
-    state.stepText = stepCounter.textContent;
+    state.statusIndicator.className = statusIndicator.className;
+    state.statusTextElement.textContent = statusText.textContent;
+    state.stepCounter.textContent = stepCounter.textContent;
     state.stepCount = currentStepCount;
 }
 
@@ -984,25 +1045,22 @@ function restoreSelectedWorkerView() {
     const state = ensureWorkerViewState(selectedWorkerId);
     logContainer.replaceChildren(...state.conversation.childNodes);
     stepsContainer.replaceChildren(...state.steps.childNodes);
-    statusIndicator.className = state.statusClass;
-    statusText.textContent = state.statusText;
-    stepCounter.textContent = state.stepText;
+    statusIndicator.className = state.statusIndicator.className;
+    statusText.textContent = state.statusTextElement.textContent;
+    stepCounter.textContent = state.stepCounter.textContent;
     currentStepCount = state.stepCount;
     followConversation(true);
 }
 
 function selectWorker(workerId) {
     if (!workerId || workerId === selectedWorkerId) return;
-    if (isRunning) {
-        addLog("The active machine cannot be changed while a task is running.", "warning");
-        return;
-    }
     releaseManualControl();
     saveSelectedWorkerView();
     resetConversationRenderQueue();
     selectedWorkerId = workerId;
     restoreSelectedWorkerView();
     renderWorkerTargets();
+    updateTaskControls();
     startStream();
 }
 
@@ -1068,7 +1126,7 @@ function renderWorkerTargets() {
         return;
     }
     machineTargetList.innerHTML = workers.map((worker) => `
-        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
+        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
         <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
     machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
         item.addEventListener("click", () => selectWorker(item.dataset.workerId));
@@ -1106,10 +1164,16 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
+            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
             <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
+    screenWorkers.forEach((worker) => {
+        const status = machineScreenGrid.querySelector(
+            `.machine-screen-card[data-worker-id="${CSS.escape(worker.worker_id)}"] header small`
+        );
+        if (status) status.textContent = activeWorkerIds.has(worker.worker_id) ? "Running" : "Online";
+    });
     if (!usingFrameFallback) return;
     const frameTime = Date.now();
     screenWorkers.forEach((worker) => {
@@ -1170,8 +1234,19 @@ async function startWebRTCStream(workerId) {
             if (peer !== remotePeerConnection) return;
             clearTimeout(remotePeerTimeout);
             remotePeerTimeout = null;
+            armRemoteFrameWatchdog(workerId, video);
         };
         video.addEventListener("loadeddata", markFrameReceived, { once: true });
+        event.track.addEventListener("ended", () => scheduleStreamRecovery(workerId, 0), { once: true });
+        event.track.addEventListener("mute", () => scheduleStreamRecovery(workerId, 1500));
+        if ("requestVideoFrameCallback" in video) {
+            const watchFrames = () => {
+                if (peer !== remotePeerConnection || workerId !== selectedWorkerId || !video.isConnected) return;
+                armRemoteFrameWatchdog(workerId, video);
+                video.requestVideoFrameCallback(watchFrames);
+            };
+            video.requestVideoFrameCallback(watchFrames);
+        }
         video.play().catch(() => {});
     };
     peer.onconnectionstatechange = () => {
@@ -1180,6 +1255,10 @@ async function startWebRTCStream(workerId) {
         if (peer.connectionState === "disconnected") {
             clearTimeout(remotePeerTimeout);
             remotePeerTimeout = setTimeout(requestFrameFallback, 3000);
+        }
+        if (peer.connectionState === "connected") {
+            clearTimeout(remotePeerTimeout);
+            remotePeerTimeout = null;
         }
     };
     try {
@@ -1263,11 +1342,19 @@ async function refreshMachineFrame(image, workerId, frameTime, generation) {
         image.src = nextObjectUrl;
         image.dataset.frameObjectUrl = nextObjectUrl;
         nextObjectUrl = null;
+        frameRefreshFailureCount = 0;
         if (previousObjectUrl) {
             requestAnimationFrame(() => URL.revokeObjectURL(previousObjectUrl));
         }
     } catch (error) {
-        if (error?.name !== "AbortError") console.debug("Remote frame refresh failed:", error);
+        if (error?.name !== "AbortError") {
+            frameRefreshFailureCount += 1;
+            console.debug("Remote frame refresh failed:", error);
+            if (frameRefreshFailureCount >= 8) {
+                frameRefreshFailureCount = 0;
+                scheduleStreamRecovery(workerId, 500);
+            }
+        }
     } finally {
         if (nextObjectUrl) URL.revokeObjectURL(nextObjectUrl);
         image.dataset.frameLoading = "false";
@@ -1288,7 +1375,7 @@ function setManualControlState(workerId) {
     machineScreenViewport.classList.toggle("manual-control-active", active);
     manualControlButton.classList.toggle("is-active", active);
     manualControlButton.textContent = active ? "Release Control" : "Take Control";
-    manualControlButton.disabled = isRunning || !selectedWorkerId;
+    manualControlButton.disabled = !selectedWorkerId || activeWorkerIds.has(selectedWorkerId);
     manualControlStatus.textContent = active
         ? "Manual control active · Press Esc to release"
         : "Live view · View only";
@@ -1296,7 +1383,7 @@ function setManualControlState(workerId) {
 }
 
 function requestManualControl() {
-    if (!selectedWorkerId || isRunning || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!selectedWorkerId || activeWorkerIds.has(selectedWorkerId) || !ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
         action: "manual_control",
         operation: "acquire",
@@ -1636,8 +1723,8 @@ function initLogResizer() {
 
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
-    if (isRunning) {
-        addLog("⚠️ A task is already running or stopping", "warning");
+    if (selectedWorkerId && activeWorkerIds.has(selectedWorkerId)) {
+        addWorkerLog("⚠️ A task is already running or stopping on this machine", "warning", selectedWorkerId);
         return;
     }
     const task = taskInput.value.trim();
@@ -1657,19 +1744,19 @@ function startTask() {
     }
 
     releaseManualControl();
+    const targetWorkerId = selectedWorkerId;
+    activeWorkerIds.add(targetWorkerId);
     isRunning = true;
-    manualControlButton.disabled = true;
-    btnRun.disabled = true;
-    btnStop.disabled = false;
+    updateTaskControls();
     resetUI();
-    workerViewStates.delete(selectedWorkerId);
+    workerViewStates.delete(targetWorkerId);
     resetConversationRenderQueue();
     stopConversationIdleIndicator();
     logContainer.innerHTML = "";
     startStream();
 
     setStatus("running", "Submitting task...");
-    addLog(`🚀 Submit task: ${task}`, "info");
+    addWorkerLog(`🚀 Submit task: ${task}`, "info", targetWorkerId);
 
     ws.send(
         JSON.stringify({
@@ -1684,11 +1771,13 @@ function startTask() {
 }
 
 function stopTask() {
+    const targetWorkerId = selectedWorkerId;
+    if (!targetWorkerId || !activeWorkerIds.has(targetWorkerId)) return;
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "stop_task", target_worker_ids: [...activeWorkerIds] }));
+        ws.send(JSON.stringify({ action: "stop_task", target_worker_ids: [targetWorkerId] }));
     }
-    addLog("⚠️ Requesting task stop...", "warning");
-    setStatus("running", "Cancelling...");
+    addWorkerLog("⚠️ Requesting task stop...", "warning", targetWorkerId);
+    setWorkerStatus(targetWorkerId, "running", "Cancelling...");
     // UI state will be updated after receiving complete/status message from backend
 }
 
