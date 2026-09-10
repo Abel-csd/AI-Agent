@@ -1,7 +1,7 @@
 """
-Analysis phase: optimise the user's test case with a lightweight AI call.
+Analysis phase: optimise the user's test case with the selected task model.
 
-The raw user input is sent to a cheap vision model together with
+The raw user input is sent to the selected model together with
 TESTCASE_ANALYSIS_PROMPT.  The model returns a flattened, step-by-step
 version of the task that the main execution model can follow more reliably.
 """
@@ -9,7 +9,6 @@ version of the task that the main execution model can follow more reliably.
 import logging
 from typing import Callable
 
-from backend.config import settings
 from backend.agent.prompt import TESTCASE_ANALYSIS_PROMPT
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker  # also used for compute_cost
@@ -17,7 +16,13 @@ from backend.agent.cost_tracker import CostTracker  # also used for compute_cost
 logger = logging.getLogger(__name__)
 
 
-async def _call_analysis_api(client, task: str) -> dict:
+async def _call_analysis_api(
+    client,
+    task: str,
+    model: str,
+    cost_input_per_m: float,
+    cost_output_per_m: float,
+) -> dict:
     """
     Call the vision model to optimise / flatten the task description.
 
@@ -33,7 +38,7 @@ async def _call_analysis_api(client, task: str) -> dict:
     }
     try:
         response = await client.responses.create(
-            model=settings.GPT54_MODEL,
+            model=model,
             input=[
                 {"role": "system", "content": TESTCASE_ANALYSIS_PROMPT},
                 {"role": "user",   "content": task},
@@ -49,8 +54,8 @@ async def _call_analysis_api(client, task: str) -> dict:
             result["output_tokens"] = out
             result["cost_usd"] = CostTracker.compute_cost(
                 inp, out,
-                settings.GPT54_COST_INPUT_PER_M,
-                settings.GPT54_COST_OUTPUT_PER_M,
+                cost_input_per_m,
+                cost_output_per_m,
             )
 
         # Extract text between the expected markers
@@ -87,6 +92,9 @@ async def run_analysis_phase(
     ctx: ExecutionContext,
     notify_fn: Callable,
     client,
+    model: str,
+    cost_input_per_m: float,
+    cost_output_per_m: float,
     cost_tracker: CostTracker,
 ) -> None:
     """
@@ -100,7 +108,13 @@ async def run_analysis_phase(
         "messages": ["🔍 Sending test case to AI for analysis and optimisation..."],
     })
 
-    analysis = await _call_analysis_api(client, ctx.task)
+    analysis = await _call_analysis_api(
+        client,
+        ctx.task,
+        model,
+        cost_input_per_m,
+        cost_output_per_m,
+    )
     ctx.optimized_task = analysis["optimized_task"]
     cost_tracker.add_analysis(analysis)
 

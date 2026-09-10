@@ -24,7 +24,6 @@ from typing import Optional, Callable, Awaitable
 
 from backend.config import settings
 from backend.agent.action_library import ActionExecutor
-from backend.agent.client import create_openai_client
 from backend.agent.screenshot import get_primary_monitor_info
 from backend.agent.screenshot import take_screenshot
 from backend.agent.replay import ReplayEngine
@@ -67,9 +66,6 @@ class ComputerUseAgent:
         self._mode = (mode or settings.MODEL_MODE).lower()
         self.strategy = create_model_strategy(self._mode)
         self.client = self.strategy.client
-        # Dedicated GPT-5.4 client for lightweight verification (replay + analysis).
-        # Always uses GPT54_API_VERSION so it works regardless of the main model mode.
-        self._verify_client = create_openai_client(api_version=settings.GPT54_API_VERSION)
         self._desktop_session = desktop_session
         self._monitor_info = get_primary_monitor_info() if desktop_session is None else None
         self.executor = desktop_session or ActionExecutor(
@@ -86,7 +82,10 @@ class ComputerUseAgent:
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
         self.replay = ReplayEngine(
-            client=self._verify_client,
+            client=self.client,
+            model=self.strategy.model,
+            cost_input_per_m=self.strategy.cost_input_per_m,
+            cost_output_per_m=self.strategy.cost_output_per_m,
             executor=self.executor,
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
@@ -180,7 +179,15 @@ class ComputerUseAgent:
                 return await _cancelled_return()
 
             # ── Phase 3: Test-case analysis ──────────────────
-            await run_analysis_phase(ctx, notify, self._verify_client, cost_tracker)
+            await run_analysis_phase(
+                ctx,
+                notify,
+                self.client,
+                self.strategy.model,
+                self.strategy.cost_input_per_m,
+                self.strategy.cost_output_per_m,
+                cost_tracker,
+            )
 
             if self._cancelled:
                 return await _cancelled_return()

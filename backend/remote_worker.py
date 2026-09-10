@@ -130,7 +130,13 @@ class DesktopWorker:
                     try:
                         async for raw_message in websocket:
                             message = json.loads(raw_message)
-                            if message.get("type") == "command":
+                            if message.get("type") == "registered":
+                                logger.info(
+                                    "Registered with controller as %s (%s)",
+                                    self.worker_name,
+                                    self.worker_id,
+                                )
+                            elif message.get("type") == "command":
                                 await self._handle_command(websocket, message)
                     finally:
                         self._jpeg_viewers.clear()
@@ -140,6 +146,13 @@ class DesktopWorker:
                             self._frame_task = None
                         await self.webrtc.close_all()
             except Exception as exc:
+                if getattr(exc, "code", None) == 4009:
+                    logger.error(
+                        "Worker ID '%s' is also being used by another machine. "
+                        "Set a unique WORKER_ID, then restart this worker.",
+                        self.worker_id,
+                    )
+                    return
                 logger.warning("Controller connection lost: %s; retrying", exc)
                 await asyncio.sleep(5)
 

@@ -24,7 +24,13 @@ let manualTypeBuffer = "";
 let manualTypeTimer = null;
 let manualMoveInFlight = false;
 let pendingManualMove = null;
+let manualScrollInFlight = false;
+let pendingManualScroll = null;
+const MANUAL_SCROLL_SENSITIVITY = 4;
+let machinePanelTransitionInProgress = false;
 let workerRefreshTimer = null;
+let workerLoadController = null;
+let workerLoadGeneration = 0;
 let streamingWorkerId = null;
 let frameRequestController = null;
 let frameStreamGeneration = 0;
@@ -43,6 +49,20 @@ const liveThinkingBlocks = new Map();
 let conversationRenderQueue = Promise.resolve();
 let conversationRenderEpoch = 0;
 let activeActivityStream = null;
+let conversationIdleTimer = null;
+
+const CONVERSATION_ACTIVITY_TYPES = new Set([
+    "status",
+    "step",
+    "ai_message",
+    "reasoning",
+    "assistant_output",
+    "assistant_output_delta",
+    "reasoning_delta",
+    "safety_check",
+    "cached_hit",
+    "testcase_optimized",
+]);
 
 function setMode(mode) {
     currentMode = mode;
@@ -122,6 +142,10 @@ function connectWebSocket() {
 function handleServerMessage(msg) {
     const { type, data } = msg;
 
+    if (CONVERSATION_ACTIVITY_TYPES.has(type)) {
+        markConversationActivity();
+    }
+
     switch (type) {
         case "status":
             handleStatusUpdate(data);
@@ -152,11 +176,9 @@ function handleServerMessage(msg) {
             break;
 
         case "assistant_output":
-            enqueueConversationRender(() => renderAssistantOutput(data));
-            break;
-
         case "assistant_output_delta":
-            enqueueConversationRender(() => renderAssistantOutputDelta(data));
+            // The same model output is included in ai_message Activity entries.
+            // Keep these events only as activity signals to avoid duplicate cards.
             break;
 
         case "reasoning_delta":
@@ -178,14 +200,8 @@ function handleServerMessage(msg) {
             break;
 
         case "testcase_optimized":
-            enqueueConversationRender(() => {
-                const message = appendConversationMessage("assistant", data.optimized, {
-                    label: "Optimized test case",
-                    workerId: data.worker_id,
-                    stream: true,
-                });
-                return message.streamDone;
-            });
+            // The optimized test case is already included in the following
+            // ai_message Activity entries, so no separate card is needed.
             break;
 
         case "complete":
@@ -243,6 +259,10 @@ function handleServerMessage(msg) {
             if (data.input_type === "move") {
                 manualMoveInFlight = false;
                 flushManualMove();
+            }
+            if (data.input_type === "scroll") {
+                manualScrollInFlight = false;
+                flushManualScroll();
             }
             if (data.result && data.result.success === false) {
                 addLog(`Manual input failed: ${data.result.detail}`, "error");
@@ -332,6 +352,7 @@ function handleComplete(data) {
         return;
     }
     isRunning = false;
+    stopConversationIdleIndicator();
     btnRun.disabled = false;
     btnStop.disabled = true;
     manualControlButton.disabled = !selectedWorkerId;
@@ -364,6 +385,7 @@ function handleError(data) {
             return;
         }
         isRunning = false;
+        stopConversationIdleIndicator();
         activeWorkerIds.clear();
         btnRun.disabled = false;
         btnStop.disabled = true;
@@ -376,6 +398,7 @@ function handleError(data) {
     if (data.code !== "RUN_REJECTED" || data.action !== "run_task") return;
 
     isRunning = false;
+    stopConversationIdleIndicator();
     activeWorkerIds.clear();
     btnRun.disabled = false;
     btnStop.disabled = true;
@@ -415,6 +438,36 @@ function resetConversationRenderQueue() {
     liveThinkingBlocks.clear();
 }
 
+function removeConversationIdleIndicator() {
+    logContainer.querySelector(".conversation-idle-thinking")?.remove();
+}
+
+function stopConversationIdleIndicator() {
+    if (conversationIdleTimer) {
+        clearTimeout(conversationIdleTimer);
+        conversationIdleTimer = null;
+    }
+    removeConversationIdleIndicator();
+}
+
+function markConversationActivity() {
+    stopConversationIdleIndicator();
+    if (!isRunning) return;
+    const epoch = conversationRenderEpoch;
+    conversationIdleTimer = setTimeout(() => {
+        conversationIdleTimer = null;
+        if (!isRunning || epoch !== conversationRenderEpoch) return;
+        removeConversationEmptyState();
+        const indicator = document.createElement("div");
+        indicator.className = "conversation-idle-thinking";
+        indicator.setAttribute("role", "status");
+        indicator.setAttribute("aria-label", "Thinking");
+        indicator.innerHTML = '<span class="thinking-spark" aria-hidden="true">✦</span><span>Thinking</span><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
+        logContainer.appendChild(indicator);
+        followConversation(true);
+    }, 1000);
+}
+
 function removeConversationEmptyState() {
     logContainer.querySelector(".conversation-empty")?.remove();
 }
@@ -433,12 +486,21 @@ function findSavePrompt(completionId) {
     );
 }
 
-function setInlineSavePromptBusy(completionId, isBusy) {
+function setInlineSavePromptBusy(completionId, isBusy, message = "") {
     const card = findSavePrompt(completionId);
     if (!card) return;
     card.querySelectorAll("button").forEach((button) => {
         button.disabled = isBusy;
     });
+    card.querySelector(".cost-saving-pending")?.remove();
+    if (isBusy && message) {
+        const pending = document.createElement("span");
+        pending.className = "cost-saving-pending";
+        pending.setAttribute("role", "status");
+        pending.innerHTML = `<span class="inline-spinner" aria-hidden="true"></span><span>${message}</span>`;
+        card.querySelector(".cost-saving-actions")?.appendChild(pending);
+        followConversation(true);
+    }
 }
 
 function sendSavePromptChoice(completionId, shouldSave) {
@@ -446,7 +508,7 @@ function sendSavePromptChoice(completionId, shouldSave) {
         addLog("❌ Not connected to server", "error");
         return;
     }
-    setInlineSavePromptBusy(completionId, true);
+    setInlineSavePromptBusy(completionId, true, shouldSave ? "Saving..." : "Discarding...");
     ws.send(JSON.stringify({
         action: shouldSave ? "save_completion" : "discard_completion",
         completion_id: completionId,
@@ -758,12 +820,15 @@ function addActivity(message, level = "info", workerId = "") {
 }
 
 function addLog(message, level = "info") {
+    markConversationActivity();
     enqueueConversationRender(() => addActivity(message, level));
 }
 
 function clearLog() {
     resetConversationRenderQueue();
+    stopConversationIdleIndicator();
     logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
+    if (isRunning) markConversationActivity();
 }
 
 function addStepCard(data) {
@@ -941,10 +1006,38 @@ function selectWorker(workerId) {
     startStream();
 }
 
-async function loadWorkers() {
+function waitForWorkerRefresh(delay, signal) {
+    return new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, delay);
+        signal.addEventListener("abort", () => {
+            clearTimeout(timer);
+            reject(new DOMException("Worker refresh cancelled", "AbortError"));
+        }, { once: true });
+    });
+}
+
+async function loadWorkers({ retryEmpty = true } = {}) {
+    const generation = ++workerLoadGeneration;
+    const previousSelectedWorkerId = selectedWorkerId;
+    workerLoadController?.abort();
+    const controller = new AbortController();
+    workerLoadController = controller;
+
     try {
-        const response = await fetch("/api/workers");
-        const data = await response.json();
+        let data = null;
+        const attempts = retryEmpty ? (workers.length ? 5 : 3) : 1;
+        for (let attempt = 0; attempt < attempts; attempt += 1) {
+            const response = await fetch(`/api/workers?_=${Date.now()}`, {
+                cache: "no-store",
+                signal: controller.signal,
+                headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error(`Unable to load machines (${response.status})`);
+            data = await response.json();
+            if ((data.workers || []).length || attempt === attempts - 1) break;
+            await waitForWorkerRefresh(500 * (attempt + 1), controller.signal);
+        }
+        if (generation !== workerLoadGeneration) return;
         workers = data.workers || [];
         if (!workers.some((worker) => worker.worker_id === selectedWorkerId)) {
             saveSelectedWorkerView();
@@ -953,9 +1046,19 @@ async function loadWorkers() {
         }
         renderWorkerTargets();
         setManualControlState(manualControlWorkerId);
-        startStream();
+        if (selectedWorkerId !== previousSelectedWorkerId || streamingWorkerId !== selectedWorkerId) {
+            startStream();
+        } else {
+            renderMachineScreens();
+        }
     } catch (error) {
-        machineTargetList.innerHTML = '<p class="empty-hint">Unable to load machines</p>';
+        if (error.name === "AbortError" || generation !== workerLoadGeneration) return;
+        console.error("Failed to load workers:", error);
+        if (!workers.length) {
+            machineTargetList.innerHTML = '<p class="empty-hint">Unable to load machines</p>';
+        }
+    } finally {
+        if (generation === workerLoadGeneration) workerLoadController = null;
     }
 }
 
@@ -1177,6 +1280,8 @@ function setManualControlState(workerId) {
     if (!manualControlWorkerId) {
         manualMoveInFlight = false;
         pendingManualMove = null;
+        manualScrollInFlight = false;
+        pendingManualScroll = null;
         manualPointerStart = null;
     }
     const active = Boolean(manualControlWorkerId && manualControlWorkerId === selectedWorkerId);
@@ -1235,6 +1340,26 @@ function flushManualMove() {
 function queueManualMove(point) {
     pendingManualMove = point;
     flushManualMove();
+}
+
+function flushManualScroll() {
+    if (manualScrollInFlight || !pendingManualScroll) return;
+    const scroll = pendingManualScroll;
+    pendingManualScroll = null;
+    manualScrollInFlight = true;
+    sendManualInput({ type: "scroll", ...scroll });
+}
+
+function queueManualScroll(point, scrollX, scrollY) {
+    if (pendingManualScroll) {
+        pendingManualScroll.x = point.x;
+        pendingManualScroll.y = point.y;
+        pendingManualScroll.scroll_x = Math.max(-2400, Math.min(2400, pendingManualScroll.scroll_x + scrollX));
+        pendingManualScroll.scroll_y = Math.max(-2400, Math.min(2400, pendingManualScroll.scroll_y + scrollY));
+    } else {
+        pendingManualScroll = { ...point, scroll_x: scrollX, scroll_y: scrollY };
+    }
+    flushManualScroll();
 }
 
 function flushManualText() {
@@ -1344,7 +1469,16 @@ function initManualRemoteControl() {
         const point = remotePoint(image, event.clientX, event.clientY);
         if (!point) return;
         event.preventDefault();
-        sendManualInput({ type: "scroll", ...point, scroll_x: Math.round(event.deltaX), scroll_y: Math.round(event.deltaY) });
+        const deltaUnit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+            ? 40
+            : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+                ? image.clientHeight
+                : 1;
+        queueManualScroll(
+            point,
+            Math.round(event.deltaX * deltaUnit * MANUAL_SCROLL_SENSITIVITY),
+            Math.round(event.deltaY * deltaUnit * MANUAL_SCROLL_SENSITIVITY)
+        );
     }, { passive: false });
     machineScreenViewport.addEventListener("keydown", (event) => {
         if (manualControlWorkerId !== selectedWorkerId) return;
@@ -1373,20 +1507,70 @@ function initManualRemoteControl() {
 }
 
 function setMachinePanelExpanded(expanded) {
-    if (!machineScreenViewport) return;
+    if (!machineScreenViewport || machinePanelTransitionInProgress) return;
     const shouldExpand = Boolean(expanded);
     if (!shouldExpand) releaseManualControl();
-    (shouldExpand ? expandedMachineMount : compactMachineMount).appendChild(machineScreenViewport);
-    expandedMachinePanel.hidden = !shouldExpand;
-    compactMachinePanel.hidden = shouldExpand;
-    logResizeHandle.hidden = !shouldExpand;
-    agentMainContent.classList.toggle("machine-panel-expanded", shouldExpand);
-    agentMainContent.classList.toggle("machine-panel-collapsed", !shouldExpand);
-    expandMachinePanelButton.setAttribute("aria-expanded", String(shouldExpand));
-    renderMachineScreens();
-    requestAnimationFrame(() => {
+    const applyPanelState = () => {
+        (shouldExpand ? expandedMachineMount : compactMachineMount).appendChild(machineScreenViewport);
+        expandedMachinePanel.hidden = !shouldExpand;
+        compactMachinePanel.hidden = shouldExpand;
+        logResizeHandle.hidden = !shouldExpand;
+        agentMainContent.classList.toggle("machine-panel-expanded", shouldExpand);
+        agentMainContent.classList.toggle("machine-panel-collapsed", !shouldExpand);
+        expandMachinePanelButton.setAttribute("aria-expanded", String(shouldExpand));
+        renderMachineScreens();
+    };
+    const focusPanelControl = () => {
         (shouldExpand ? collapseMachinePanelButton : expandMachinePanelButton).focus();
+    };
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        applyPanelState();
+        focusPanelControl();
+        return;
+    }
+
+    const firstRect = machineScreenViewport.getBoundingClientRect();
+    const transitionClone = machineScreenViewport.cloneNode(true);
+    transitionClone.querySelectorAll("[id]").forEach((element) => element.removeAttribute("id"));
+    const sourceVideos = machineScreenViewport.querySelectorAll("video");
+    transitionClone.querySelectorAll("video").forEach((video, index) => {
+        video.muted = true;
+        video.srcObject = sourceVideos[index]?.srcObject || null;
+        video.play().catch(() => {});
     });
+    transitionClone.classList.add("machine-screen-transition-clone");
+    document.body.appendChild(transitionClone);
+    machineScreenViewport.style.visibility = "hidden";
+    machinePanelTransitionInProgress = true;
+
+    applyPanelState();
+    const lastRect = machineScreenViewport.getBoundingClientRect();
+    const scaleX = firstRect.width / Math.max(lastRect.width, 1);
+    const scaleY = firstRect.height / Math.max(lastRect.height, 1);
+    const translateX = firstRect.left - lastRect.left;
+    const translateY = firstRect.top - lastRect.top;
+    Object.assign(transitionClone.style, {
+        left: `${lastRect.left}px`,
+        top: `${lastRect.top}px`,
+        width: `${lastRect.width}px`,
+        height: `${lastRect.height}px`,
+    });
+    const animation = transitionClone.animate([
+        { transform: `translate(${translateX}px, ${translateY}px) scale(${scaleX}, ${scaleY})`, borderRadius: "10px" },
+        { transform: "translate(0, 0) scale(1, 1)", borderRadius: shouldExpand ? "0" : "10px" },
+    ], {
+        duration: 360,
+        easing: "cubic-bezier(.2, .8, .2, 1)",
+        fill: "forwards",
+    });
+    const finishTransition = () => {
+        transitionClone.remove();
+        machineScreenViewport.style.visibility = "";
+        machinePanelTransitionInProgress = false;
+        focusPanelControl();
+    };
+    animation.finished.then(finishTransition).catch(finishTransition);
 }
 
 function resetUI() {
@@ -1480,6 +1664,7 @@ function startTask() {
     resetUI();
     workerViewStates.delete(selectedWorkerId);
     resetConversationRenderQueue();
+    stopConversationIdleIndicator();
     logContainer.innerHTML = "";
     startStream();
 
@@ -1575,6 +1760,10 @@ function navigateTo(view) {
 
     history.replaceState(null, "", `#${target}`);
     setSavedTasksAutoRefresh(target === "agent");
+    if (target !== "agent") {
+        workerLoadController?.abort();
+        workerLoadController = null;
+    }
     if (target !== "agent") stopStream();
     if (target === "teams") loadTeams();
     if (target === "reports") loadReports();

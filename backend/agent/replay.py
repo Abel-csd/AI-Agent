@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Callable, Awaitable, Optional
 
 from backend.config import settings
+from backend.agent.action_serializer import describe_action
 from backend.agent.task_memory import find_matching_task
 from backend.agent.screenshot import take_screenshot
 from backend.agent.prompt import step_verify_prompt
@@ -35,6 +36,9 @@ class ReplayEngine:
     def __init__(
         self,
         client,
+        model: str,
+        cost_input_per_m: float,
+        cost_output_per_m: float,
         executor,
         notify_fn: Callable[[str, dict], Awaitable[None]],
         is_cancelled_fn: Callable[[], bool],
@@ -43,12 +47,17 @@ class ReplayEngine:
         """
         Parameters
         ----------
-        client          : AsyncAzureOpenAI instance (for AI verification calls)
+        client          : selected model's AsyncAzureOpenAI client
+        model           : selected model deployment name
+        cost_*_per_m    : selected model's token prices
         executor        : ActionExecutor instance
         notify_fn       : async callable(msg_type, data) — forwards messages to the frontend
         is_cancelled_fn : callable() -> bool — checked before each step
         """
         self.client = client
+        self.model = model
+        self.cost_input_per_m = cost_input_per_m
+        self.cost_output_per_m = cost_output_per_m
         self.executor = executor
         self._notify = notify_fn
         self._is_cancelled = is_cancelled_fn
@@ -94,7 +103,7 @@ class ReplayEngine:
         result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
         try:
             response = await self.client.responses.create(
-                model=settings.GPT54_MODEL,
+                model=self.model,
                 input=[{
                     "role": "user",
                     "content": [
@@ -115,8 +124,8 @@ class ReplayEngine:
                 result["output_tokens"] = out
                 result["cost_usd"] = CostTracker.compute_cost(
                     inp, out,
-                    settings.GPT54_COST_INPUT_PER_M,
-                    settings.GPT54_COST_OUTPUT_PER_M,
+                    self.cost_input_per_m,
+                    self.cost_output_per_m,
                 )
             for item in getattr(response, "output", []):
                 text = ""
@@ -193,14 +202,24 @@ class ReplayEngine:
             if raw.get("type") == "batch":
                 batch_actions = raw.get("actions", [])
                 result = None
+                action_details = []
+                contains_verifiable_action = False
                 for raw_action in batch_actions:
-                    result = await self.executor.execute(SimpleNamespace(**raw_action))
-                    if not result["success"]:
+                    action = SimpleNamespace(**raw_action)
+                    action_details.append(describe_action(action))
+                    contains_verifiable_action = contains_verifiable_action or raw_action.get("type") != "wait"
+                    action_result = await self.executor.execute(action)
+                    if not action_result["success"]:
+                        result = action_result
                         break
                     if raw_action.get("type") != "wait":
                         await asyncio.sleep(0.5)
                 if result is None:
-                    result = {"success": False, "action_type": "batch", "detail": "Empty action batch"}
+                    result = {
+                        "success": bool(batch_actions),
+                        "action_type": "batch" if contains_verifiable_action else "wait",
+                        "detail": " → ".join(action_details) if action_details else "Empty action batch",
+                    }
             else:
                 action = SimpleNamespace(**raw)
                 result = await self.executor.execute(action)
@@ -233,7 +252,8 @@ class ReplayEngine:
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
                         "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
-            # wait actions have no visible UI change to verify — skip AI verification.
+            # Only a standalone wait (or an all-wait batch) has no visible UI change.
+            # A batch that ends in wait must still be verified and charged as a batch.
             if result["action_type"] == "wait":
                 await self._notify("ai_message", {"messages": [
                     f"⏭️ Step {i + 1} is a wait action, skipping AI verification.",

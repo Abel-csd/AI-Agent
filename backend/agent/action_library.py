@@ -280,18 +280,19 @@ class ActionExecutor:
         scroll_x = getattr(action, "scroll_x", 0)
         scroll_y = getattr(action, "scroll_y", 0)
         x, y = self._to_screen_coords(action.x, action.y)
+        manual = getattr(action, "_manual", False)
 
         # Move mouse to the specified position first
-        pyautogui.moveTo(x, y, duration=0.1)
+        pyautogui.moveTo(x, y, duration=0 if manual else 0.1, _pause=not manual)
 
         # pyautogui.scroll: positive=scroll up, negative=scroll down
         # computer-use model: scroll_y positive=down, negative=up → invert, and convert pixels to "clicks" (~120px each)
         if scroll_y != 0:
             clicks = -int(scroll_y / 120) if abs(scroll_y) >= 120 else (-1 if scroll_y > 0 else 1)
-            pyautogui.scroll(clicks)
+            pyautogui.scroll(clicks, _pause=not manual)
         if scroll_x != 0:
             hclicks = int(scroll_x / 120) if abs(scroll_x) >= 120 else (1 if scroll_x > 0 else -1)
-            pyautogui.hscroll(hclicks)
+            pyautogui.hscroll(hclicks, _pause=not manual)
 
         return f"Scroll ({scroll_x}, {scroll_y}) @ ({x}, {y})"
 

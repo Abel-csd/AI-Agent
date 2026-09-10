@@ -58,6 +58,18 @@ class RemoteWorkerRegistry:
                 if not future.done():
                     future.set_exception(ConnectionError("Remote worker was replaced by a new connection"))
             previous.pending.clear()
+            try:
+                await previous.websocket.close(
+                    code=4009,
+                    reason=f"Duplicate WORKER_ID '{worker.worker_id}' was replaced",
+                )
+            except Exception:
+                logger.debug("Previous worker socket was already closed: %s", worker.worker_id)
+            logger.warning(
+                "Duplicate worker ID replaced an existing connection: %s. "
+                "Configure a unique WORKER_ID on every machine.",
+                worker.worker_id,
+            )
         logger.info("Remote worker connected: %s (%s)", worker.name, worker.worker_id)
 
     async def disconnect(self, worker_id: str, expected: RemoteWorker | None = None) -> None:
@@ -112,6 +124,9 @@ class RemoteWorkerRegistry:
             return owner is not None and owner != owner_id
 
     async def receive(self, worker_id: str, worker: RemoteWorker, message: dict) -> None:
+        async with self._lock:
+            if self._workers.get(worker_id) is not worker:
+                return
         worker.last_seen_at = datetime.now(timezone.utc).isoformat()
         message_type = message.get("type")
         if message_type == "frame":

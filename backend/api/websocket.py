@@ -56,6 +56,7 @@ def _normalise_manual_action(value: object) -> dict:
             "y": coordinate("y"),
             "scroll_x": max(-2400, min(2400, int(value.get("scroll_x", 0)))),
             "scroll_y": max(-2400, min(2400, int(value.get("scroll_y", 0)))),
+            "_manual": True,
         }
     if action_type == "keypress":
         keys = value.get("keys", [])

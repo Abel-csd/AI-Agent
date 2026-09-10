@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Computer Use Agent</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=39" />
+    <link rel="stylesheet" href="/static/css/style.css?v=43" />
 </head>
 <body>
     <div class="app-shell">
@@ -70,20 +70,22 @@
                             <div class="section-header"><div><h3>✦ AI Conversation</h3><p class="conversation-subtitle">Reasoning and responses appear as they are generated</p></div><button class="btn-small" onclick="clearLog()">Clear</button></div>
                             <div class="conversation-layout">
                                 <div id="logContainer" class="log-container conversation-transcript" role="log" aria-live="polite"><div class="conversation-empty"><span>✦</span><p>Ready to work on your next task</p></div></div>
-                                <aside id="compactMachinePanel" class="compact-machine-panel" aria-label="Remote machine preview">
-                                    <header><div><strong>Remote machine</strong><small>Click to expand</small></div><span class="machine-live-indicator" aria-hidden="true"></span></header>
-                                    <div id="compactMachineMount" class="machine-screen-mount">
-                                        <div id="machineScreenViewport" class="machine-screen-viewport" tabindex="0" aria-label="Remote machine control surface">
-                                            <div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️</p><p class="hint">Waiting for a remote machine</p></div>
-                                            <div id="machineScreenGrid" class="machine-screen-grid" hidden></div>
+                                <div class="conversation-side-panel">
+                                    <aside id="compactMachinePanel" class="compact-machine-panel" aria-label="Remote machine preview">
+                                        <header><div><strong>Remote machine</strong><small>Click to expand</small></div><span class="machine-live-indicator" aria-hidden="true"></span></header>
+                                        <div id="compactMachineMount" class="machine-screen-mount">
+                                            <div id="machineScreenViewport" class="machine-screen-viewport" tabindex="0" aria-label="Remote machine control surface">
+                                                <div id="screenshotPlaceholder" class="screenshot-placeholder"><p>🖥️</p><p class="hint">Waiting for a remote machine</p></div>
+                                                <div id="machineScreenGrid" class="machine-screen-grid" hidden></div>
+                                            </div>
                                         </div>
-                                    </div>
-                                    <button id="expandMachinePanel" class="machine-expand-trigger" type="button" onclick="setMachinePanelExpanded(true)" aria-controls="expandedMachinePanel" aria-expanded="false" aria-label="Expand remote machine view"></button>
-                                </aside>
+                                        <button id="expandMachinePanel" class="machine-expand-trigger" type="button" onclick="setMachinePanelExpanded(true)" aria-controls="expandedMachinePanel" aria-expanded="false" aria-label="Expand remote machine view"></button>
+                                    </aside>
+                                    <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
+                                </div>
                             </div>
                         </div>
                     </section>
-                    <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                 </div>
             </section>
         </main>
@@ -113,6 +115,6 @@
             <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Cancel</button><button id="confirmTeamDeleteButton" class="btn-danger compact" type="button" onclick="confirmTeamDelete()" disabled>Delete team</button></div>
         </section>
     </div>
-    <script src="/static/js/app.js?v=40"></script>
+    <script src="/static/js/app.js?v=48"></script>
 </body>
 </html>
