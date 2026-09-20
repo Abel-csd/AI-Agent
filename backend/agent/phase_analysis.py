@@ -35,6 +35,7 @@ async def _call_analysis_api(
         "input_tokens": 0,
         "output_tokens": 0,
         "cost_usd": 0.0,
+        "usage_record": None,
     }
     try:
         response = await client.responses.create(
@@ -48,6 +49,12 @@ async def _call_analysis_api(
 
         usage = getattr(response, "usage", None)
         if usage:
+            if hasattr(usage, "model_dump"):
+                raw_usage = usage.model_dump(mode="json", exclude_none=False)
+            elif hasattr(usage, "to_dict"):
+                raw_usage = usage.to_dict()
+            else:
+                raw_usage = dict(vars(usage))
             inp = getattr(usage, "input_tokens", 0) or 0
             out = getattr(usage, "output_tokens", 0) or 0
             result["input_tokens"] = inp
@@ -57,6 +64,15 @@ async def _call_analysis_api(
                 cost_input_per_m,
                 cost_output_per_m,
             )
+            result["usage_record"] = {
+                "model": model,
+                "raw_usage": raw_usage,
+                "pricing_usd_per_million": {
+                    "input": cost_input_per_m,
+                    "output": cost_output_per_m,
+                },
+                "estimated_cost_usd": result["cost_usd"],
+            }
 
         # Extract text between the expected markers
         raw_text = ""

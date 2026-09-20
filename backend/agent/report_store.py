@@ -42,6 +42,7 @@ def save_report(
     total_cost_usd: float,
     duration_seconds: float,
     mode: str | None,
+    cost_details: dict | None = None,
     worker_id: str | None = None,
     status: str | None = None,
     logs: list[dict] | None = None,
@@ -55,6 +56,7 @@ def save_report(
         "message": message,
         "total_steps": total_steps,
         "total_cost_usd": round(float(total_cost_usd or 0), 6),
+        "cost_details": cost_details or {},
         "duration_seconds": round(duration_seconds, 2),
         "mode": mode or "cua",
         "worker_id": worker_id,
@@ -68,12 +70,25 @@ def save_report(
 
 
 def list_reports() -> list[dict]:
-    """List report summaries newest first, excluding potentially large logs."""
+    """List report summaries newest first, excluding potentially large details."""
     return [
-        {key: value for key, value in report.items() if key != "logs"}
+        {
+            key: value
+            for key, value in report.items()
+            if key not in {"logs", "cost_details"}
+        }
         for report in _load_reports()
     ]
 
 
 def get_report(report_id: str) -> dict | None:
     return next((report for report in _load_reports() if report.get("report_id") == report_id), None)
+
+
+def delete_report(report_id: str) -> bool:
+    reports = _load_reports()
+    remaining_reports = [report for report in reports if report.get("report_id") != report_id]
+    if len(remaining_reports) == len(reports):
+        return False
+    _save_reports(remaining_reports)
+    return True

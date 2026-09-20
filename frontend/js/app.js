@@ -12,6 +12,7 @@ let selectedTeamId = "shared";
 let editingTestCase = null;
 let deletingTestCase = null;
 let deletingTeam = null;
+let deletingReport = null;
 let workers = [];
 let activeWorkerIds = new Set();
 let selectedWorkerId = null;
@@ -2186,17 +2187,54 @@ function renderReports(reports) {
     }
     reportsList.innerHTML = reports.map((report) => {
         const team = teams.find((item) => item.team_id === report.team_id);
-        return `<button type="button" class="report-row" data-report-id="${escapeAttr(report.report_id)}" aria-label="Open report for ${escapeAttr(report.task_description)}">
-            <strong title="${escapeAttr(report.task_description)}">${escapeHtml(report.task_description)}</strong>
-            <span>${escapeHtml(team?.name || "Unknown team")}</span>
-            <span class="status-badge ${report.status === "success" ? "success" : "failed"}">${escapeHtml(report.status.charAt(0).toUpperCase() + report.status.slice(1))}</span>
-            <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(4)}</span>
-            <span>${Number(report.duration_seconds || 0).toFixed(1)}s</span><time>${formatDate(report.created_at)}</time>
-        </button>`;
+        return `<article class="report-row">
+            <button type="button" class="report-open" data-report-id="${escapeAttr(report.report_id)}" aria-label="Open report for ${escapeAttr(report.task_description)}">
+                <strong title="${escapeAttr(report.task_description)}">${escapeHtml(report.task_description)}</strong>
+                <span>${escapeHtml(team?.name || "Unknown team")}</span>
+                <span class="status-badge ${report.status === "success" ? "success" : "failed"}">${escapeHtml(report.status.charAt(0).toUpperCase() + report.status.slice(1))}</span>
+                <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(4)}</span>
+                <span>${Number(report.duration_seconds || 0).toFixed(1)}s</span><time>${formatDate(report.created_at)}</time>
+            </button>
+            <button type="button" class="btn-small btn-delete report-delete" data-report-id="${escapeAttr(report.report_id)}" aria-label="Delete report">Delete</button>
+        </article>`;
     }).join("");
-    reportsList.querySelectorAll(".report-row").forEach((element) => {
+    reportsList.querySelectorAll(".report-open").forEach((element) => {
         element.addEventListener("click", () => openReport(element.dataset.reportId));
     });
+    reportsList.querySelectorAll(".report-delete").forEach((element) => {
+        const report = reports.find((item) => item.report_id === element.dataset.reportId);
+        element.addEventListener("click", () => deleteReport(report));
+    });
+}
+
+function deleteReport(report) {
+    deletingReport = report;
+    document.getElementById("deleteReportDescription").textContent = report.task_description;
+    document.getElementById("reportDeleteDialog").hidden = false;
+    document.getElementById("confirmReportDeleteButton").focus();
+}
+
+function closeReportDeleteDialog() {
+    deletingReport = null;
+    document.getElementById("reportDeleteDialog").hidden = true;
+}
+
+async function confirmReportDelete() {
+    if (!deletingReport) return;
+    const report = deletingReport;
+    const confirmButton = document.getElementById("confirmReportDeleteButton");
+    confirmButton.disabled = true;
+    try {
+        const response = await fetch(`/api/reports/${encodeURIComponent(report.report_id)}`, { method: "DELETE" });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to delete report");
+        closeReportDeleteDialog();
+        await loadReports();
+    } catch (error) {
+        alert(error.message);
+    } finally {
+        confirmButton.disabled = false;
+    }
 }
 
 async function openReport(reportId) {

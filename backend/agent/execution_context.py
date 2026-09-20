@@ -31,6 +31,7 @@ class ExecutionContext:
 
     # ── Accumulated by ExecutionPhase ────────────────────────
     successful_steps: list = field(default_factory=list)
+    current_test_step: int = 1                         # optimized case step being executed
     last_verbal_output: Optional[dict] = None          # final AI text for verify step
     final_verdict: Optional[str] = None                # COMPLETE / FAIL / BLOCKED
     just_auto_replied: bool = False                    # True after injected "proceed" reply

@@ -160,6 +160,7 @@ class ComputerUseAgent:
                 "steps": ctx.successful_steps,
                 "message": "Task cancelled",
                 "total_cost_usd": cost_tracker.total_cost_usd,
+                "cost_details": cost_tracker.cost_details,
             }
 
         try:
@@ -173,7 +174,11 @@ class ComputerUseAgent:
                 ctx, notify, self.replay, cost_tracker,
             )
             if early_exit:
-                return {**early_result, "total_cost_usd": cost_tracker.total_cost_usd}
+                return {
+                    **early_result,
+                    "total_cost_usd": cost_tracker.total_cost_usd,
+                    "cost_details": cost_tracker.cost_details,
+                }
 
             if self._cancelled:
                 return await _cancelled_return()
@@ -210,6 +215,7 @@ class ComputerUseAgent:
                     "steps": [],
                     "message": "Task cancelled",
                     "total_cost_usd": cost_tracker.total_cost_usd,
+                    "cost_details": cost_tracker.cost_details,
                 }
 
             await notify("status", {"status": "executing"})
@@ -275,6 +281,7 @@ class ComputerUseAgent:
                     "steps": ctx.successful_steps,
                     "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
+                    "cost_details": cost_tracker.cost_details,
                     "from_cache": False,
                     "optimized_task": ctx.optimized_task,
                 }
@@ -290,6 +297,7 @@ class ComputerUseAgent:
                     "steps": ctx.successful_steps,
                     "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
+                    "cost_details": cost_tracker.cost_details,
                     "from_cache": False,
                     "optimized_task": ctx.optimized_task,
                 }
@@ -302,4 +310,5 @@ class ComputerUseAgent:
                 "steps": ctx.successful_steps,
                 "message": str(e),
                 "total_cost_usd": cost_tracker.total_cost_usd,
+                "cost_details": cost_tracker.cost_details,
             }

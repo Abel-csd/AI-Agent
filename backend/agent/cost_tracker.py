@@ -7,6 +7,7 @@ changes only need to be made in one place, and provides a single
 """
 
 import logging
+from copy import deepcopy
 from typing import Callable, Awaitable
 
 logger = logging.getLogger(__name__)
@@ -23,11 +24,13 @@ class CostTracker:
         self.analysis_input_tokens: int = 0
         self.analysis_output_tokens: int = 0
         self.analysis_cost_usd: float = 0.0
+        self.analysis_usage_record: dict | None = None
 
         # Main execution loop
         self.ai_total_input_tokens: int = 0
         self.ai_total_output_tokens: int = 0
         self.ai_total_cost_usd: float = 0.0
+        self.execution_usage_records: list[dict] = []
 
     # ── Populate from phase results ──────────────────────────
 
@@ -40,6 +43,7 @@ class CostTracker:
         self.analysis_input_tokens = analysis_result.get("input_tokens", 0)
         self.analysis_output_tokens = analysis_result.get("output_tokens", 0)
         self.analysis_cost_usd = analysis_result.get("cost_usd", 0.0)
+        self.analysis_usage_record = deepcopy(analysis_result.get("usage_record"))
 
     # ── Single formula — all cost calculations must use this ────────
 
@@ -58,6 +62,8 @@ class CostTracker:
         cache_write_tokens: int = 0,
         cost_cached_input_per_m: float | None = None,
         cost_cache_write_per_m: float | None = None,
+        raw_usage: dict | None = None,
+        model: str | None = None,
     ) -> str:
         """
         Accumulate execution-loop token usage and return a formatted usage string
@@ -77,6 +83,24 @@ class CostTracker:
         self.ai_total_input_tokens += inp
         self.ai_total_output_tokens += out
         self.ai_total_cost_usd += cost_total
+        self.execution_usage_records.append({
+            "model": model,
+            "raw_usage": deepcopy(raw_usage) if raw_usage is not None else None,
+            "normalized_usage": {
+                "input_tokens": inp,
+                "regular_input_tokens": regular_input_tokens,
+                "cached_input_tokens": cached_input_tokens,
+                "cache_write_tokens": cache_write_tokens,
+                "output_tokens": out,
+            },
+            "pricing_usd_per_million": {
+                "input": cost_input_per_m,
+                "cached_input": cached_rate,
+                "cache_write": cache_write_rate,
+                "output": cost_output_per_m,
+            },
+            "estimated_cost_usd": cost_total,
+        })
         cache_detail = ""
         if cached_input_tokens or cache_write_tokens:
             cache_detail = (
@@ -95,6 +119,29 @@ class CostTracker:
     @property
     def total_cost_usd(self) -> float:
         return self.replay_cost_usd + self.analysis_cost_usd + self.ai_total_cost_usd
+
+    @property
+    def cost_details(self) -> dict:
+        """Return the auditable inputs used for the estimated cost summary."""
+        return {
+            "currency": "USD",
+            "is_estimate": True,
+            "analysis_usage_record": deepcopy(self.analysis_usage_record),
+            "execution_usage_records": deepcopy(self.execution_usage_records),
+            "totals": {
+                "input_tokens": (
+                    self.replay_input_tokens
+                    + self.analysis_input_tokens
+                    + self.ai_total_input_tokens
+                ),
+                "output_tokens": (
+                    self.replay_output_tokens
+                    + self.analysis_output_tokens
+                    + self.ai_total_output_tokens
+                ),
+                "estimated_cost_usd": self.total_cost_usd,
+            },
+        }
 
     # ── Frontend reporting ───────────────────────────────────
 

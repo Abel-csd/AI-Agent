@@ -18,7 +18,7 @@ from backend.agent.task_memory import (
     update_test_case,
     clear_all_tasks,
 )
-from backend.agent.report_store import get_report, list_reports
+from backend.agent.report_store import delete_report, get_report, list_reports
 from backend.agent.screenshot import capture_jpeg_sync
 from backend.agent.remote_desktop import worker_registry
 from backend.agent.team_store import create_team, delete_team, list_teams, team_exists, update_team
@@ -155,6 +155,14 @@ async def get_execution_report(report_id: str):
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
     return {"report": report}
+
+
+@router.delete("/api/reports/{report_id}")
+async def remove_execution_report(report_id: str):
+    """Delete one execution report."""
+    if not delete_report(report_id):
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {"success": True}
 
 
 @router.delete("/api/tasks/{task_id}")

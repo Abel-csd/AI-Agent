@@ -24,6 +24,11 @@ from backend.agent.cost_tracker import CostTracker
 logger = logging.getLogger(__name__)
 
 
+def _step_reason(step: dict) -> str:
+    reason = step.get("reason", "")
+    return " | ".join(reason) if isinstance(reason, list) else reason
+
+
 class ReplayEngine:
     """
     Stateless (per-task) helper that replays a cached action sequence
@@ -171,6 +176,7 @@ class ReplayEngine:
         last_screenshot_b64: Optional[str] = None
 
         for i, step in enumerate(steps):
+            replay_index = step.get("replay_index", i + 1)
             if self._is_cancelled():
                 await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
@@ -184,17 +190,17 @@ class ReplayEngine:
                 verdict = step.get("action_detail", "")
                 if verdict:
                     await self._notify("step", {
-                        "step_index": i + 1,
+                        "step_index": replay_index,
                         "total_steps": len(steps),
                         "action_type": "verify",
                         "action_detail": verdict,
                         "success": True,
                         "screenshot": last_screenshot_b64,
                         "is_replay": True,
-                        "reason": step.get("reason", ""),
+                        "reason": _step_reason(step),
                     })
                     await self._notify("ai_message", {"messages": [
-                        f"📋 Step {i + 1} (verify): {verdict}",
+                        f"📋 Replay {replay_index} (verify): {verdict}",
                     ]})
                 completed_steps.append(step)
                 continue
@@ -228,10 +234,10 @@ class ReplayEngine:
             screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
             last_screenshot_b64 = screenshot_b64
 
-            reason = step.get("reason", "") or result["detail"]
+            reason = _step_reason(step) or result["detail"]
 
             await self._notify("step", {
-                "step_index": i + 1,
+                "step_index": replay_index,
                 "total_steps": len(steps),
                 "action_type": result["action_type"],
                 "action_detail": result["detail"],
@@ -242,13 +248,13 @@ class ReplayEngine:
             })
 
             logger.info(
-                f"[Replay] Step {i + 1}/{len(steps)} executed: "
+                f"[Replay] Step {replay_index}/{len(steps)} executed: "
                 f"action={result['action_type']} success={result['success']} reason='{reason}'"
             )
 
             if not result["success"]:
-                await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
-                logger.warning(f"[Replay] Step {i + 1} executor reported failure, aborting replay")
+                await self._notify("status", {"status": "replay_failed", "step_index": replay_index})
+                logger.warning(f"[Replay] Step {replay_index} executor reported failure, aborting replay")
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
                         "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
@@ -256,20 +262,20 @@ class ReplayEngine:
             # A batch that ends in wait must still be verified and charged as a batch.
             if result["action_type"] == "wait":
                 await self._notify("ai_message", {"messages": [
-                    f"⏭️ Step {i + 1} is a wait action, skipping AI verification.",
+                    f"⏭️ Replay {replay_index} is a wait action, skipping AI verification.",
                 ]})
-                logger.info(f"[Replay] Step {i + 1} is wait, skipping AI verification")
+                logger.info(f"[Replay] Step {replay_index} is wait, skipping AI verification")
                 completed_steps.append(step)
                 continue
 
             await self._notify("ai_message", {"messages": [
-                f"🔍 Verifying step {i + 1}/{len(steps)}: [{result['action_type']}] {result['detail']}",
+                f"🔍 Verifying replay {replay_index}/{len(steps)}: [{result['action_type']}] {result['detail']}",
             ]})
 
             verify = await self.verify_step_with_ai(
                 screenshot_b64,
                 action_detail=result["detail"],
-                reason=step.get("reason", ""),
+                reason=reason,
             )
 
             # Check cancellation immediately after the (potentially slow) AI verify call
@@ -292,24 +298,24 @@ class ReplayEngine:
             )
 
             logger.info(
-                f"[Replay] Step {i + 1} AI verification: success={verify['success']} "
+                f"[Replay] Step {replay_index} AI verification: success={verify['success']} "
                 f"reply='{verify['reply']}' {cost_msg}"
             )
 
             if verify["success"]:
                 completed_steps.append(step)
                 await self._notify("ai_message", {"messages": [
-                    f"✅ AI confirmed step {i + 1} succeeded: {verify['reply']}",
+                    f"✅ AI confirmed replay {replay_index} succeeded: {verify['reply']}",
                     f"💰 Step cost — {cost_msg}",
                 ]})
             else:
                 await self._notify("ai_message", {"messages": [
-                    f"❌ AI determined step {i + 1} did not succeed.",
+                    f"❌ AI determined replay {replay_index} did not succeed.",
                     f"   Action: {result['detail']}",
                     f"   AI reply: {verify['reply']}",
                     f"💰 Step cost — {cost_msg}",
                 ]})
-                await self._notify("status", {"status": "replay_failed", "step_index": i + 1})
+                await self._notify("status", {"status": "replay_failed", "step_index": replay_index})
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
                         "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 

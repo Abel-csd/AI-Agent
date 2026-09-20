@@ -1076,11 +1076,13 @@ textarea:focus {
 .cost-saving-card.is-discarded .cost-saving-result { color: var(--text-muted); }
 
 .reports-card { max-width: 1180px; margin: auto; overflow: hidden; }
-.report-table-header, .report-row { display: grid; grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1fr) 80px 55px 80px 75px 125px; align-items: center; gap: 14px; padding: 13px 18px; }
-.report-table-header { background: var(--bg-tertiary); color: var(--text-muted); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
-.report-row { width: 100%; border: 0; border-top: 1px solid var(--border-color); color: var(--text-secondary); background: transparent; font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer; }
-.report-row:hover, .report-row:focus-visible { background: rgba(79, 143, 247, 0.1); outline: none; }
-.report-row strong { overflow: hidden; color: var(--text-primary); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.report-table-header, .report-open { display: grid; grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1fr) 80px 55px 80px 75px 125px; align-items: center; gap: 14px; padding: 13px 18px; }
+.report-table-header { padding-right: 92px; background: var(--bg-tertiary); color: var(--text-muted); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.report-row { position: relative; border-top: 1px solid var(--border-color); }
+.report-open { width: 100%; padding-right: 92px; border: 0; color: var(--text-secondary); background: transparent; font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer; }
+.report-open:hover, .report-open:focus-visible { background: rgba(79, 143, 247, 0.1); outline: none; }
+.report-open strong { overflow: hidden; color: var(--text-primary); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.report-delete { position: absolute; top: 50%; right: 14px; z-index: 1; transform: translateY(-50%); color: var(--accent-red); }
 .status-badge { width: fit-content; padding: 3px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; }
 .status-badge.success { color: var(--accent-green); background: rgba(52, 211, 153, 0.14); }
 .status-badge.failed { color: var(--accent-red); background: rgba(248, 113, 113, 0.14); }
@@ -1101,19 +1103,19 @@ textarea:focus {
 
 @media (max-width: 1300px) {
     .agent-workspace { grid-template-columns: 280px minmax(0, 1fr); }
-    .report-table-header, .report-row { grid-template-columns: minmax(170px, 2fr) minmax(100px, 1fr) 75px 50px 70px 65px; }
-    .report-table-header span:last-child, .report-row time { display: none; }
+    .report-table-header, .report-open { grid-template-columns: minmax(170px, 2fr) minmax(100px, 1fr) 75px 50px 70px 65px; }
+    .report-table-header span:last-child, .report-open time { display: none; }
 }
 
 @media (max-width: 760px) {
     body { overflow: auto; }
     .app-shell { grid-template-columns: 1fr; height: auto; min-height: 100vh; }
-    .app-sidebar { flex-direction: row; align-items: center; padding: 12px; border-right: 0; border-bottom: 1px solid var(--border-color); }
-    .app-brand { padding: 0 14px 0 0; }
+    .app-sidebar { box-sizing: border-box; width: 100%; min-width: 0; flex-direction: row; align-items: center; padding: 12px; border-right: 0; border-bottom: 1px solid var(--border-color); }
+    .app-brand { min-width: 0; padding: 0 14px 0 0; }
     .app-brand p, .sidebar-footer { display: none; }
-    .app-navigation { flex: 1; flex-direction: row; }
-    .nav-item { justify-content: center; padding: 9px; }
-    .page-view { padding: 24px 18px; }
+    .app-navigation { min-width: 0; flex: 1; flex-direction: row; }
+    .nav-item { min-width: 0; justify-content: center; padding: 9px 5px; }
+    .page-view { box-sizing: border-box; width: 100%; padding: 24px 18px; }
     .page-header { align-items: flex-start; flex-direction: column; }
     .teams-layout { grid-template-columns: 1fr; }
     .team-create-form { width: 100%; }
@@ -1126,7 +1128,7 @@ textarea:focus {
     .conversation-side-panel .steps-panel { min-height: 180px; max-height: 260px; }
     .conversation-layout > .log-container { grid-row: 2; }
     .report-table-header { display: none; }
-    .report-row { grid-template-columns: 1fr 1fr; gap: 9px; }
+    .report-open { grid-template-columns: 1fr 1fr; gap: 9px; }
     .report-detail { padding: 15px; }
 }
 

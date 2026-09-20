@@ -9,8 +9,11 @@ import os
 import hashlib
 import threading
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Optional
 from difflib import SequenceMatcher
+
+from backend.agent.action_serializer import describe_action
 
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
@@ -55,6 +58,73 @@ def _task_hash(task_description: str, team_id: str = "") -> str:
     return hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
 
 
+def _raw_actions(action_raw: dict) -> list[dict]:
+    """Return replayable leaf actions from either a single action or a batch."""
+    if not action_raw:
+        return []
+    actions = action_raw.get("actions", []) if action_raw.get("type") == "batch" else [action_raw]
+    return [action for action in actions if action.get("type") != "screenshot"]
+
+
+def _optimized_steps(optimized_task: str) -> dict[int, str]:
+    """Parse optimized test-case lines into their original numbered steps."""
+    import re
+
+    return {
+        int(match.group(1)): match.group(2).strip()
+        for match in re.finditer(r"(?m)^\s*(\d+)[.)]\s+(.+?)\s*$", optimized_task)
+    }
+
+
+def coalesce_replay_steps(steps: list[dict], optimized_task: str = "") -> list[dict]:
+    """Build continuous replay steps and preserve their optimized-step coverage."""
+    grouped_steps: list[dict] = []
+    for step in steps:
+        actions = _raw_actions(step.get("action_raw", {}))
+        if not actions or step.get("action_type") in {"verify", "screenshot"}:
+            continue
+
+        test_indices = step.get("test_step_indices") or [step.get("step_index")]
+        test_indices = [index for index in test_indices if isinstance(index, int)]
+        reason = step.get("reason", "")
+        reasons = reason if isinstance(reason, list) else [reason] if reason else []
+        same_test_step = bool(grouped_steps) and (
+            grouped_steps[-1]["test_step_indices"] == test_indices
+            and grouped_steps[-1]["reason"] == reasons
+        )
+        if same_test_step:
+            grouped_steps[-1]["action_raw"]["actions"].extend(actions)
+        else:
+            grouped_steps.append({
+                "action_type": "batch",
+                "action_detail": step.get("action_detail", ""),
+                "action_raw": {"type": "batch", "actions": list(actions)},
+                "test_step_indices": test_indices,
+                "reason": reasons,
+            })
+
+    optimized_steps = _optimized_steps(optimized_task)
+    for position, step in enumerate(grouped_steps):
+        current_index = step["test_step_indices"][0] if step["test_step_indices"] else None
+        next_indices = (
+            grouped_steps[position + 1]["test_step_indices"]
+            if position + 1 < len(grouped_steps)
+            else []
+        )
+        next_index = next_indices[0] if next_indices else None
+        if current_index in optimized_steps:
+            end_index = next_index - 1 if next_index and next_index > current_index else max(optimized_steps)
+            step["test_step_indices"] = list(range(current_index, end_index + 1))
+            step["reason"] = [optimized_steps[index] for index in step["test_step_indices"]]
+
+        actions = step["action_raw"]["actions"]
+        step["replay_index"] = position + 1
+        step["action_detail"] = " → ".join(
+            describe_action(SimpleNamespace(**action)) for action in actions
+        )
+    return grouped_steps
+
+
 # ────────────────────────────── Public Interface ──────────────────────────────
 
 def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dict]:
@@ -86,6 +156,10 @@ def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dic
 
     if best_match and best_score >= SIMILARITY_THRESHOLD:
         best_match["match_score"] = best_score
+        best_match["steps"] = coalesce_replay_steps(
+            best_match.get("steps", []),
+            best_match.get("optimized_task", ""),
+        )
         return best_match
 
     return None
@@ -99,10 +173,7 @@ def save_replay_task(
 ) -> dict:
     """Save replayable steps, updating an exact manual case when it exists."""
     cleaned_description = task_description.strip()
-    replayable_steps = [
-        step for step in steps
-        if step.get("action_raw") and step.get("action_type") not in {"verify", "screenshot"}
-    ]
+    replayable_steps = coalesce_replay_steps(steps, optimized_task)
     if not cleaned_description:
         raise ValueError("Test case description cannot be empty")
     if not replayable_steps:

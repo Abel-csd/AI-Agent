@@ -27,6 +27,26 @@ logger = logging.getLogger(__name__)
 
 # ──────────────────────── Response parsing helpers ───────────────────
 
+def _parse_optimized_steps(optimized_task: str) -> dict[int, str]:
+    """Return numbered optimized test-case steps keyed by their declared index."""
+    steps: dict[int, str] = {}
+    for match in re.finditer(r"(?m)^\s*(\d+)[.)]\s+(.+?)\s*$", optimized_task):
+        steps[int(match.group(1))] = match.group(2).strip()
+    return steps
+
+
+def _resolve_test_step(
+    optimized_steps: dict[int, str],
+    model_text: str,
+    fallback_step: int,
+) -> tuple[int, str]:
+    """Resolve CURRENT_STEP from model output and return its exact test-case text."""
+    match = re.search(r"(?im)\bCURRENT_STEP\s*:\s*(\d+)\b", model_text)
+    declared_step = int(match.group(1)) if match else fallback_step
+    if declared_step not in optimized_steps:
+        declared_step = fallback_step
+    return declared_step, optimized_steps.get(declared_step, "")
+
 def _parse_response_output(
     response,
     cost_tracker: CostTracker,
@@ -41,6 +61,12 @@ def _parse_response_output(
     usage = getattr(response, "usage", None)
     usage_str = ""
     if usage:
+        if hasattr(usage, "model_dump"):
+            raw_usage = usage.model_dump(mode="json", exclude_none=False)
+        elif hasattr(usage, "to_dict"):
+            raw_usage = usage.to_dict()
+        else:
+            raw_usage = dict(vars(usage))
         inp = getattr(usage, "input_tokens", 0) or 0
         out = getattr(usage, "output_tokens", 0) or 0
         input_details = getattr(usage, "input_tokens_details", None)
@@ -60,6 +86,8 @@ def _parse_response_output(
             cache_write_tokens=cache_write,
             cost_cached_input_per_m=strategy.cost_cached_input_per_m,
             cost_cache_write_per_m=strategy.cost_cache_write_per_m,
+            raw_usage=raw_usage,
+            model=strategy.model,
         )
     raw_output_parts.append(f"Status: {resp_status}{usage_str}")
 
@@ -292,6 +320,16 @@ async def run_execution_phase(
     Raises on unrecoverable API errors.
     """
     response = initial_response
+    optimized_steps = _parse_optimized_steps(ctx.optimized_task)
+    if ctx.resume_failed_step:
+        failed_test_steps = ctx.resume_failed_step.get("test_step_indices", [])
+        failed_step_index = (
+            failed_test_steps[0]
+            if failed_test_steps
+            else ctx.resume_failed_step.get("step_index")
+        )
+        if isinstance(failed_step_index, int) and failed_step_index in optimized_steps:
+            ctx.current_test_step = failed_step_index
 
     for iteration in range(ctx.max_iterations):
         # ── Cancellation check ──────────────────────────────
@@ -301,7 +339,7 @@ async def run_execution_phase(
         if not hasattr(response, "output") or not response.output:
             break
 
-        step_index = ctx.iteration_offset + iteration + 1
+        action_sequence_index = ctx.iteration_offset + iteration + 1
         response_id = getattr(response, "id", "unknown")
 
         # ── Parse and log response ──────────────────────────
@@ -316,14 +354,24 @@ async def run_execution_phase(
             await notify_fn("reasoning", {
                 "messages": reasoning_messages, "iteration": iteration + 1,
             })
-        action_reason = " | ".join(reasoning_messages) if reasoning_messages else ""
-
         # ── Dispatch on response type ───────────────────────
         computer_calls = [
             it for it in response.output
             if hasattr(it, "type") and it.type == "computer_call"
         ]
         combined_text = _extract_text_output(response)
+        model_step_context = "\n".join([combined_text, *reasoning_messages])
+        step_index, test_step_reason = _resolve_test_step(
+            optimized_steps,
+            model_step_context,
+            ctx.current_test_step,
+        )
+        if test_step_reason:
+            ctx.current_test_step = step_index
+            action_reason = test_step_reason
+        else:
+            step_index = action_sequence_index
+            action_reason = " | ".join(reasoning_messages) if reasoning_messages else ""
         conflicting_verdict = _extract_explicit_verdict(combined_text)
         if computer_calls and conflicting_verdict:
             ctx.final_verdict = conflicting_verdict

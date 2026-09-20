@@ -16,7 +16,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from backend.agent.core import ComputerUseAgent
 from backend.agent.remote_desktop import RemoteDesktopSession, RemoteWorker, worker_registry
 from backend.agent.report_store import save_report
-from backend.agent.task_memory import list_all_tasks, save_replay_task
+from backend.agent.task_memory import coalesce_replay_steps, list_all_tasks, save_replay_task
 from backend.agent.team_store import DEFAULT_TEAM_ID, team_exists
 from backend.config import settings
 
@@ -458,6 +458,7 @@ async def websocket_endpoint(ws: WebSocket):
                             message=result["message"],
                             total_steps=len(result["steps"]),
                             total_cost_usd=result.get("total_cost_usd", 0.0),
+                            cost_details=result.get("cost_details"),
                             duration_seconds=time.perf_counter() - started_at,
                             mode=a._mode,
                             worker_id=worker_id,
@@ -472,16 +473,20 @@ async def websocket_endpoint(ws: WebSocket):
                             await ws.send_json({"type": "report_created", "data": {"report": report}})
                         except Exception:
                             pass
-                        replayable_steps = [
-                            step for step in result.get("steps", [])
-                            if step.get("action_raw")
-                            and step.get("action_type") not in {"verify", "screenshot"}
-                        ]
+                        optimized_task = result.get("optimized_task", t)
+                        replayable_steps = coalesce_replay_steps(
+                            [
+                                step for step in result.get("steps", [])
+                                if step.get("action_raw")
+                                and step.get("action_type") not in {"verify", "screenshot"}
+                            ],
+                            optimized_task,
+                        )
                         if result.get("success") and not result.get("from_cache") and replayable_steps:
                             completion_id = uuid.uuid4().hex
                             pending_completions[completion_id] = {
                                 "task_description": t,
-                                "optimized_task": result.get("optimized_task", t),
+                                "optimized_task": optimized_task,
                                 "steps": replayable_steps,
                                 "team_id": team,
                                 "worker_id": worker_id,
