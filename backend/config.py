@@ -13,7 +13,10 @@ logger = logging.getLogger(__name__)
 
 def _load_ice_servers() -> list[dict]:
     """Parse browser/worker RTCIceServer entries from a JSON environment variable."""
-    raw = os.getenv("WEBRTC_ICE_SERVERS", "[]")
+    raw = os.getenv(
+        "WEBRTC_ICE_SERVERS",
+        '[{"urls":"stun:stun.cloudflare.com:3478"}]',
+    )
     try:
         value = json.loads(raw)
         if not isinstance(value, list):
@@ -135,7 +138,7 @@ class Settings:
     # ────────── Remote desktop workers ──────────
     # Configure a long, random shared secret before exposing the controller.
     WORKER_TOKEN: str = os.getenv("WORKER_TOKEN", "")
-    # JSON array of standard RTCIceServer objects. Empty is sufficient on most LANs.
+    # JSON array of standard RTCIceServer objects. Defaults to STUN for VM/NAT peers.
     WEBRTC_ICE_SERVERS: list[dict] = _load_ice_servers()
 
 
