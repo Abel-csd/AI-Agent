@@ -24,12 +24,22 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _media_capabilities(mode: str) -> list[str]:
+    normalized = mode.strip().lower()
+    if normalized == "jpeg":
+        return []
+    if normalized != "auto":
+        raise ValueError("WORKER_MEDIA_MODE must be 'auto' or 'jpeg'")
+    return ["webrtc"]
+
+
 class DesktopWorker:
     def __init__(self) -> None:
         self.controller_url = os.environ.get("CONTROLLER_URL", "")
         self.token = os.environ.get("WORKER_TOKEN", "")
         self.worker_id = os.environ.get("WORKER_ID", os.environ.get("COMPUTERNAME", "worker"))
         self.worker_name = os.environ.get("WORKER_NAME", self.worker_id)
+        self.capabilities = _media_capabilities(os.environ.get("WORKER_MEDIA_MODE", "auto"))
         self.display_width = int(os.environ.get("DISPLAY_WIDTH", "1920"))
         self.display_height = int(os.environ.get("DISPLAY_HEIGHT", "1080"))
         self.webrtc = WorkerWebRTCManager(self.display_width, self.display_height, fps=8)
@@ -125,7 +135,7 @@ class DesktopWorker:
                         "name": self.worker_name,
                         "display_width": self.display_width,
                         "display_height": self.display_height,
-                        "capabilities": ["webrtc"],
+                        "capabilities": self.capabilities,
                     }))
                     try:
                         async for raw_message in websocket:

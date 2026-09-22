@@ -51,6 +51,7 @@ $env:CONTROLLER_URL = "ws://192.168.1.20:8000/ws/worker"
 $env:WORKER_TOKEN = "请替换为控制端 .env 中相同的 WORKER_TOKEN"
 $env:WORKER_ID = "qa-pc-01"
 $env:WORKER_NAME = "QA PC 01"
+$env:WORKER_MEDIA_MODE = "jpeg" # VM/VPN 推荐；绕过 WebRTC ICE，直接使用 JPEG
 ```
 
 3. 在目标机器项目根目录执行脚本：
@@ -86,6 +87,11 @@ WEBRTC_ICE_SERVERS=[{"urls":"stun:stun.example.com:3478"},{"urls":"turn:turn.exa
 
 TURN 凭据会发送给已打开控制页面的浏览器，因此应使用短期凭据，并通过 HTTPS/WSS 访问
 控制平台。修改配置或安装 WebRTC 依赖后，需要重启控制平台和所有 worker。
+
+若 worker 日志出现 `Remote candidate "...local" could not be resolved`，说明浏览器发布了
+mDNS 隐藏的 ICE 地址，而 VM 无法解析该地址。可在 worker 启动前设置
+`WORKER_MEDIA_MODE=jpeg`，让界面直接使用控制 WebSocket 上的 JPEG 画面；网络已配置
+TURN 时可改回 `auto`，继续优先使用 WebRTC。
 
 ## 四、使用限制与排查
 
