@@ -5,6 +5,8 @@ included by the app factory in app.py without circular imports.
 """
 
 import asyncio
+import base64
+import binascii
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
@@ -47,11 +49,20 @@ async def get_webrtc_config():
 
 @router.get("/api/workers/{worker_id}/frame")
 async def get_worker_frame(worker_id: str):
-    """Return the latest JPEG frame sent by one remote worker."""
+    """Return a cached JPEG frame or capture an initial PNG on demand."""
     frame = await worker_registry.get_frame(worker_id)
+    media_type = "image/jpeg"
     if frame is None:
-        raise HTTPException(status_code=404, detail="Worker is offline or has not sent a frame")
-    return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        try:
+            response = await worker_registry.request(worker_id, "capture", timeout=5.0)
+            screenshot = response.get("screenshot")
+            if not isinstance(screenshot, str) or not screenshot:
+                raise ValueError("Worker returned no screenshot")
+            frame = base64.b64decode(screenshot, validate=True)
+            media_type = "image/png"
+        except (LookupError, TimeoutError, RuntimeError, ValueError, TypeError, binascii.Error) as exc:
+            raise HTTPException(status_code=404, detail="Worker screen is not available") from exc
+    return Response(content=frame, media_type=media_type, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/tasks")

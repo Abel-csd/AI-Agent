@@ -192,17 +192,19 @@ function handleServerMessage(msg) {
             break;
 
         case "reasoning":
-            // Reasoning is also present in the machine's Activity stream.
+            if (!data.worker_id || data.worker_id === selectedWorkerId) renderThinking(data);
             break;
 
         case "assistant_output":
+            if (!data.worker_id || data.worker_id === selectedWorkerId) renderAssistantOutput(data);
+            break;
+
         case "assistant_output_delta":
-            // The same model output is included in ai_message Activity entries.
-            // Keep these events only as activity signals to avoid duplicate cards.
+            if (!data.worker_id || data.worker_id === selectedWorkerId) renderAssistantOutputDelta(data);
             break;
 
         case "reasoning_delta":
-            // The completed reasoning is rendered in Activity.
+            if (!data.worker_id || data.worker_id === selectedWorkerId) renderReasoningDelta(data);
             break;
 
         case "safety_check":
@@ -770,9 +772,10 @@ function renderThinking(data) {
     summary.append(title, machine);
     const body = document.createElement("div");
     body.className = "thinking-content";
+    body.textContent = data.messages.join("\n\n");
     details.append(summary, body);
     logContainer.appendChild(details);
-    details.streamDone = streamText(body, data.messages.join("\n\n"), 7);
+    details.streamDone = Promise.resolve();
     if (wasFollowing) followConversation(true);
     return details.streamDone;
 }
@@ -800,7 +803,7 @@ function renderAssistantOutput(data) {
         const message = appendConversationMessage("assistant", data.text, {
             label: `Assistant · Round ${data.iteration || "?"}`,
             workerId: data.worker_id,
-            stream: true,
+            stream: false,
         });
         return message.streamDone;
     });
@@ -974,12 +977,28 @@ function startStream(isRecovery = false) {
     streamingWorkerId = workerId;
     const generation = frameStreamGeneration;
     renderMachineScreens(workerId, generation);
+    showInitialMachineFrame(workerId, generation);
     const worker = workers.find((item) => item.worker_id === workerId);
     if (worker?.capabilities?.includes("webrtc") && "RTCPeerConnection" in window) {
         startWebRTCStream(workerId);
     } else {
         requestFrameFallback();
     }
+}
+
+async function showInitialMachineFrame(workerId, generation) {
+    const image = machineScreenGrid.querySelector(`img[data-worker-id="${CSS.escape(workerId)}"]`);
+    const video = machineScreenGrid.querySelector(`video[data-worker-id="${CSS.escape(workerId)}"]`);
+    if (!image || !video) return;
+    await refreshMachineFrame(image, workerId, Date.now(), generation);
+    if (
+        generation !== frameStreamGeneration
+        || workerId !== selectedWorkerId
+        || !image.dataset.frameObjectUrl
+        || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    ) return;
+    video.hidden = true;
+    image.hidden = false;
 }
 
 function scheduleStreamRecovery(workerId = selectedWorkerId, delay = 1000) {
