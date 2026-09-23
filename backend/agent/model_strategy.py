@@ -23,6 +23,15 @@ from backend.agent.prompt import CUA_SYSTEM_INSTRUCTIONS, GPT54_SYSTEM_INSTRUCTI
 logger = logging.getLogger(__name__)
 
 
+def _action_as_dict(action) -> dict:
+    if isinstance(action, dict):
+        return action.copy()
+    model_dump = getattr(action, "model_dump", None)
+    if callable(model_dump):
+        return model_dump(exclude_none=True)
+    return action_to_dict(action)
+
+
 # ──────────────────────── Abstract base ──────────────────────────────
 
 class ModelStrategy(ABC):
@@ -297,7 +306,10 @@ class GPTComputerStrategy(ModelStrategy):
         if is_cancelled_fn():
             return None, "", SimpleNamespace(type="screenshot"), action_reason
 
-        actions_batch = getattr(computer_call, "actions", []) or []
+        actions_batch = [
+            _action_as_dict(action)
+            for action in (getattr(computer_call, "actions", []) or [])
+        ]
         real_actions = [a for a in actions_batch if a.get("type") != "screenshot"]
         if real_actions:
             _ns_actions = [SimpleNamespace(**a) for a in real_actions]

@@ -43,6 +43,9 @@ cd "D:\AI Agent V2"
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
+服务器机器需要以管理员模式运行
+Install-WindowsFeature Web-WebSockets
+iisreset
 
 2. 将项目根目录的 `start_remote_worker.ps1` 一并复制到目标机器。打开该文件，修改控制平台地址、共享令牌和这台机器的唯一标识。将 `192.168.1.20` 替换为控制平台的实际局域网 IP；每台目标机器必须使用不同的 `WORKER_ID`：
 
