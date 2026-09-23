@@ -17,14 +17,15 @@ def access_record(path):
 
 
 class AccessLogFilterTests(unittest.TestCase):
-    def test_hides_only_remote_frame_requests(self):
+    def test_hides_worker_polling_requests(self):
         request_filter = FrameRequestAccessFilter()
 
         self.assertFalse(request_filter.filter(
             access_record("/api/workers/vm-worker-b/frame?t=1790144177026")
         ))
-        self.assertTrue(request_filter.filter(access_record("/api/workers")))
+        self.assertFalse(request_filter.filter(access_record("/api/workers?_=1790144794958")))
         self.assertTrue(request_filter.filter(access_record("/api/workers/vm-worker-b/frame-data")))
+        self.assertTrue(request_filter.filter(access_record("/api/health")))
 
     def test_uvicorn_access_handler_uses_filter(self):
         config = create_log_config()

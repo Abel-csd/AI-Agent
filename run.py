@@ -17,7 +17,9 @@ class FrameRequestAccessFilter(logging.Filter):
         if not isinstance(args, tuple) or len(args) < 3:
             return True
         path = str(args[2]).partition("?")[0]
-        return not (path.startswith("/api/workers/") and path.endswith("/frame"))
+        is_worker_poll = path == "/api/workers"
+        is_frame_poll = path.startswith("/api/workers/") and path.endswith("/frame")
+        return not (is_worker_poll or is_frame_poll)
 
 
 def create_log_config() -> dict:
