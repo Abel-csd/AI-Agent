@@ -1229,7 +1229,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
     if (!usingFrameFallback) return;
     const frameTime = Date.now();
     screenWorkers.forEach((worker) => {
-        const image = machineScreenGrid.querySelector(`[data-worker-id="${CSS.escape(worker.worker_id)}"]`);
+        const image = machineScreenGrid.querySelector(`img[data-worker-id="${CSS.escape(worker.worker_id)}"]`);
         if (image) refreshMachineFrame(image, worker.worker_id, frameTime, generation);
     });
 }
