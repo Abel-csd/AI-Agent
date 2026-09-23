@@ -165,6 +165,28 @@ async def websocket_endpoint(ws: WebSocket):
     running_tasks: dict[str, asyncio.Task] = {}
     pending_completions: dict[str, dict] = {}
     media_peers: dict[str, str] = {}
+    media_tasks: set[asyncio.Task] = set()
+    media_operation_lock = asyncio.Lock()
+    media_setup_task: asyncio.Task | None = None
+
+    def schedule_media_operation(operation, *args) -> None:
+        nonlocal media_setup_task
+        if media_setup_task and not media_setup_task.done():
+            media_setup_task.cancel()
+
+        async def run_serialized() -> None:
+            async with media_operation_lock:
+                await operation(*args)
+
+        task = asyncio.create_task(run_serialized())
+        media_setup_task = task
+        media_tasks.add(task)
+        task.add_done_callback(media_tasks.discard)
+
+    def schedule_media_cleanup(peer_id: str) -> None:
+        task = asyncio.create_task(close_media_peer(peer_id))
+        media_tasks.add(task)
+        task.add_done_callback(media_tasks.discard)
 
     async def close_media_peer(peer_id: str) -> None:
         worker_id = media_peers.pop(peer_id, None)
@@ -176,6 +198,45 @@ async def websocket_endpoint(ws: WebSocket):
                 await worker_registry.request(worker_id, command, {"peer_id": worker_peer_id}, timeout=3.0)
             except Exception:
                 pass
+
+    async def start_media_peer(worker_id: str, peer_id: str, offer: dict) -> None:
+        for existing_peer_id in list(media_peers):
+            await close_media_peer(existing_peer_id)
+        try:
+            response = await worker_registry.request(worker_id, "webrtc_offer", {
+                "peer_id": f"{controller_id}:{peer_id}",
+                "offer": {"type": str(offer.get("type", "")), "sdp": str(offer.get("sdp", ""))},
+                "ice_servers": settings.WEBRTC_ICE_SERVERS,
+            }, timeout=25.0)
+            media_peers[peer_id] = worker_id
+            await controller_event_hub.send(ws, {"type": "webrtc_answer", "data": {
+                "worker_id": worker_id,
+                "peer_id": peer_id,
+                "answer": response["answer"],
+            }})
+        except Exception as exc:
+            await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {
+                "worker_id": worker_id,
+                "peer_id": peer_id,
+                "message": str(exc),
+                "fallback": True,
+            }})
+
+    async def start_frame_fallback(worker_id: str, peer_id: str) -> None:
+        try:
+            try:
+                await worker_registry.request(worker_id, "webrtc_close", {
+                    "peer_id": f"{controller_id}:{peer_id}",
+                }, timeout=3.0)
+            except Exception:
+                pass
+            await worker_registry.request(worker_id, "jpeg_start", {
+                "peer_id": f"{controller_id}:{peer_id}",
+            }, timeout=5.0)
+            media_peers[peer_id] = worker_id
+            await controller_event_hub.send(ws, {"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
+        except Exception as exc:
+            await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": str(exc), "fallback": False}})
 
     try:
         while True:
@@ -195,48 +256,15 @@ async def websocket_endpoint(ws: WebSocket):
                 if not worker_id or not peer_id or not isinstance(offer, dict):
                     await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": "Invalid WebRTC offer", "fallback": True}})
                     continue
-                for existing_peer_id in list(media_peers):
-                    await close_media_peer(existing_peer_id)
-                try:
-                    response = await worker_registry.request(worker_id, "webrtc_offer", {
-                        "peer_id": f"{controller_id}:{peer_id}",
-                        "offer": {"type": str(offer.get("type", "")), "sdp": str(offer.get("sdp", ""))},
-                        "ice_servers": settings.WEBRTC_ICE_SERVERS,
-                    }, timeout=25.0)
-                    media_peers[peer_id] = worker_id
-                    await controller_event_hub.send(ws, {"type": "webrtc_answer", "data": {
-                        "worker_id": worker_id,
-                        "peer_id": peer_id,
-                        "answer": response["answer"],
-                    }})
-                except Exception as exc:
-                    await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {
-                        "worker_id": worker_id,
-                        "peer_id": peer_id,
-                        "message": str(exc),
-                        "fallback": True,
-                    }})
+                schedule_media_operation(start_media_peer, worker_id, peer_id, offer)
 
             elif action == "webrtc_stop":
-                await close_media_peer(str(msg.get("peer_id", "")))
+                schedule_media_cleanup(str(msg.get("peer_id", "")))
 
             elif action == "frame_fallback":
                 worker_id = str(msg.get("worker_id", "")).strip()
                 peer_id = str(msg.get("peer_id", ""))[:128]
-                try:
-                    try:
-                        await worker_registry.request(worker_id, "webrtc_close", {
-                            "peer_id": f"{controller_id}:{peer_id}",
-                        }, timeout=3.0)
-                    except Exception:
-                        pass
-                    await worker_registry.request(worker_id, "jpeg_start", {
-                        "peer_id": f"{controller_id}:{peer_id}",
-                    }, timeout=5.0)
-                    media_peers[peer_id] = worker_id
-                    await controller_event_hub.send(ws, {"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
-                except Exception as exc:
-                    await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": str(exc), "fallback": False}})
+                schedule_media_operation(start_frame_fallback, worker_id, peer_id)
 
             elif action == "manual_control":
                 worker_id = str(msg.get("worker_id", "")).strip()
@@ -600,6 +628,11 @@ async def websocket_endpoint(ws: WebSocket):
         await controller_event_hub.send(ws, {"type": "error", "data": {"message": str(e)}})
     finally:
         await controller_event_hub.disconnect(ws)
+        media_tasks_to_stop = list(media_tasks)
+        for task in media_tasks_to_stop:
+            task.cancel()
+        if media_tasks_to_stop:
+            await asyncio.gather(*media_tasks_to_stop, return_exceptions=True)
         for agent in current_agents.values():
             agent.cancel()
         tasks_to_stop = list(running_tasks.values())

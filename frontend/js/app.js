@@ -949,6 +949,7 @@ function startStream(isRecovery = false) {
     if (!isRecovery) streamRecoveryAttempt = 0;
     stopRemoteMedia();
     if (!selectedWorkerId || document.hidden) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const workerId = selectedWorkerId;
     framePreviewChannel?.postMessage({ type: "claim", tabId: framePreviewTabId, workerId });
     streamingWorkerId = workerId;
@@ -1317,6 +1318,14 @@ async function startWebRTCStream(workerId) {
         await peer.setLocalDescription(await peer.createOffer());
         await waitForIceGathering(peer);
         if (peer !== remotePeerConnection) return;
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            peer.close();
+            if (peer === remotePeerConnection) {
+                remotePeerConnection = null;
+                remotePeerId = null;
+            }
+            return;
+        }
         ws.send(JSON.stringify({
             action: "webrtc_start",
             worker_id: workerId,
