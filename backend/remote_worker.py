@@ -45,6 +45,8 @@ class DesktopWorker:
         self.webrtc = WorkerWebRTCManager(self.display_width, self.display_height, fps=8)
         self._jpeg_viewers: set[str] = set()
         self._frame_task: asyncio.Task | None = None
+        self._command_tasks: set[asyncio.Task] = set()
+        self._send_lock = asyncio.Lock()
         monitor = get_primary_monitor_info()
         self.executor = ActionExecutor(
             self.display_width,
@@ -56,13 +58,20 @@ class DesktopWorker:
         )
 
     async def _respond(self, websocket, request_id: str, ok: bool, payload: dict | None = None, error: str = "") -> None:
-        await websocket.send(json.dumps({
-            "type": "response",
-            "request_id": request_id,
-            "ok": ok,
-            "payload": payload or {},
-            "error": error,
-        }))
+        async with self._send_lock:
+            await websocket.send(json.dumps({
+                "type": "response",
+                "request_id": request_id,
+                "ok": ok,
+                "payload": payload or {},
+                "error": error,
+            }))
+
+    def _dispatch_command(self, websocket, message: dict) -> asyncio.Task:
+        task = asyncio.create_task(self._handle_command(websocket, message))
+        self._command_tasks.add(task)
+        task.add_done_callback(self._command_tasks.discard)
+        return task
 
     async def _handle_command(self, websocket, message: dict) -> None:
         request_id = message.get("request_id", "")
@@ -116,10 +125,11 @@ class DesktopWorker:
                 logger.warning("Desktop capture failed; retrying JPEG fallback")
                 await asyncio.sleep(0.5)
                 continue
-            await websocket.send(json.dumps({
-                "type": "frame",
-                "jpeg_base64": base64.b64encode(frame).decode("ascii"),
-            }))
+            async with self._send_lock:
+                await websocket.send(json.dumps({
+                    "type": "frame",
+                    "jpeg_base64": base64.b64encode(frame).decode("ascii"),
+                }))
             await asyncio.sleep(0.12)
 
     async def run(self) -> None:
@@ -147,8 +157,13 @@ class DesktopWorker:
                                     self.worker_id,
                                 )
                             elif message.get("type") == "command":
-                                await self._handle_command(websocket, message)
+                                self._dispatch_command(websocket, message)
                     finally:
+                        command_tasks = list(self._command_tasks)
+                        for task in command_tasks:
+                            task.cancel()
+                        if command_tasks:
+                            await asyncio.gather(*command_tasks, return_exceptions=True)
                         self._jpeg_viewers.clear()
                         if self._frame_task:
                             self._frame_task.cancel()
