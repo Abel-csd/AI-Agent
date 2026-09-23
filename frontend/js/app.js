@@ -879,11 +879,16 @@ function activityCategory(message, level = "info") {
 
 function getActivityGroup(workerId, container = logContainer, category = "general") {
     const key = workerId || "system";
-    let group = [...container.querySelectorAll(".activity-group")]
-        .find((item) => item.dataset.workerId === key && item.dataset.category === category);
+    let group = container.lastElementChild;
+    if (
+        !group?.classList.contains("activity-group")
+        || group.dataset.workerId !== key
+        || group.dataset.category !== category
+    ) {
+        group = null;
+    }
     if (group) {
         group.open = true;
-        container.appendChild(group);
         return group;
     }
 
