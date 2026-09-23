@@ -20,16 +20,16 @@ class CoreTerminalErrorTests(unittest.TestCase):
 
         with patch(
             "backend.agent.core.run_cache_phase",
-            new=AsyncMock(side_effect=RuntimeError("action failed")),
+            new=AsyncMock(side_effect=ConnectionError("Remote worker disconnected")),
         ):
             result = asyncio.run(agent.run_task("test task"))
 
         self.assertFalse(result["success"])
-        self.assertEqual(result["message"], "action failed")
+        self.assertEqual(result["message"], "Remote worker disconnected")
         self.assertIn(
             {
                 "type": "error",
-                "data": {"message": "action failed", "terminal": True},
+                "data": {"message": "Remote worker disconnected", "terminal": True},
             },
             notifications,
         )

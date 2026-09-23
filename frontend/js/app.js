@@ -15,6 +15,7 @@ let deletingTeam = null;
 let deletingReport = null;
 let workers = [];
 let activeWorkerIds = new Set();
+let occupiedWorkerIds = new Set();
 let selectedWorkerId = null;
 const workerViewStates = new Map();
 let manualControlWorkerId = null;
@@ -118,7 +119,10 @@ function connectWebSocket() {
     ws.onopen = () => {
         addLog("Connected to server", "info");
         setStatus("idle", "Ready");
-        if (!document.getElementById("agentView").hidden && selectedWorkerId) startStream();
+        if (!document.getElementById("agentView").hidden) {
+            loadWorkers({ retryEmpty: false });
+            if (selectedWorkerId) startStream();
+        }
     };
 
     ws.onclose = () => {
@@ -382,6 +386,7 @@ function handleError(data) {
         setWorkerStatus(workerId, "error", data.message || "Task failed");
         updateTaskControls();
         renderMachineScreens();
+        loadWorkers({ retryEmpty: false });
         loadReports();
         return;
     }
@@ -494,9 +499,10 @@ function setWorkerStatus(workerId, stateName, text) {
 
 function updateTaskControls() {
     const selectedRunning = Boolean(selectedWorkerId && activeWorkerIds.has(selectedWorkerId));
-    btnRun.disabled = selectedRunning || !selectedWorkerId;
+    const selectedOccupied = Boolean(selectedWorkerId && occupiedWorkerIds.has(selectedWorkerId));
+    btnRun.disabled = selectedRunning || selectedOccupied || !selectedWorkerId;
     btnStop.disabled = !selectedRunning;
-    manualControlButton.disabled = selectedRunning || !selectedWorkerId;
+    manualControlButton.disabled = selectedRunning || selectedOccupied || !selectedWorkerId;
     renderWorkerTargets();
 }
 
@@ -1098,12 +1104,17 @@ async function loadWorkers({ retryEmpty = true } = {}) {
         }
         if (generation !== workerLoadGeneration) return;
         workers = data.workers || [];
+        occupiedWorkerIds = new Set(
+            workers
+                .filter((worker) => worker.busy && !activeWorkerIds.has(worker.worker_id))
+                .map((worker) => worker.worker_id)
+        );
         if (!workers.some((worker) => worker.worker_id === selectedWorkerId)) {
             saveSelectedWorkerView();
             selectedWorkerId = workers[0]?.worker_id || null;
             if (selectedWorkerId) restoreSelectedWorkerView();
         }
-        renderWorkerTargets();
+        updateTaskControls();
         setManualControlState(manualControlWorkerId);
         if (selectedWorkerId !== previousSelectedWorkerId || streamingWorkerId !== selectedWorkerId) {
             startStream();
@@ -1127,7 +1138,7 @@ function renderWorkerTargets() {
         return;
     }
     machineTargetList.innerHTML = workers.map((worker) => `
-        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
+        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""} ${occupiedWorkerIds.has(worker.worker_id) ? "occupied" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
         <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
     machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
         item.addEventListener("click", () => selectWorker(item.dataset.workerId));
@@ -1165,7 +1176,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : "Online"}</small></header>
+            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Online"}</small></header>
             <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
@@ -1173,7 +1184,9 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         const status = machineScreenGrid.querySelector(
             `.machine-screen-card[data-worker-id="${CSS.escape(worker.worker_id)}"] header small`
         );
-        if (status) status.textContent = activeWorkerIds.has(worker.worker_id) ? "Running" : "Online";
+        if (status) status.textContent = activeWorkerIds.has(worker.worker_id)
+            ? "Running"
+            : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Online";
     });
     if (!usingFrameFallback) return;
     const frameTime = Date.now();
@@ -1728,6 +1741,10 @@ function startTask() {
         addWorkerLog("⚠️ A task is already running or stopping on this machine", "warning", selectedWorkerId);
         return;
     }
+    if (selectedWorkerId && occupiedWorkerIds.has(selectedWorkerId)) {
+        addWorkerLog("⚠️ This machine is currently in use by another user", "warning", selectedWorkerId);
+        return;
+    }
     const task = taskInput.value.trim();
     if (!task) {
         addLog("⚠️ Please enter a task description", "warning");
@@ -1806,6 +1823,17 @@ function setSavedTasksAutoRefresh(enabled) {
     }
 }
 
+function setWorkerAutoRefresh(enabled) {
+    if (workerRefreshTimer) {
+        clearInterval(workerRefreshTimer);
+        workerRefreshTimer = null;
+    }
+    if (enabled) {
+        loadWorkers({ retryEmpty: false });
+        workerRefreshTimer = setInterval(() => loadWorkers({ retryEmpty: false }), 3000);
+    }
+}
+
 function renderSavedTasks(tasks) {
     if (!tasks || tasks.length === 0) {
         savedTasksList.innerHTML = '<p class="empty-hint">No test cases</p>';
@@ -1850,6 +1878,7 @@ function navigateTo(view) {
 
     history.replaceState(null, "", `#${target}`);
     setSavedTasksAutoRefresh(target === "agent");
+    setWorkerAutoRefresh(target === "agent");
     if (target !== "agent") {
         workerLoadController?.abort();
         workerLoadController = null;
@@ -1857,7 +1886,6 @@ function navigateTo(view) {
     if (target !== "agent") stopStream();
     if (target === "teams") loadTeams();
     if (target === "reports") loadReports();
-    if (target === "agent") loadWorkers();
 }
 
 // ════════════════════════ Teams ════════════════════════

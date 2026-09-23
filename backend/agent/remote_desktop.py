@@ -86,7 +86,18 @@ class RemoteWorkerRegistry:
 
     async def list_workers(self) -> list[dict]:
         async with self._lock:
-            return [worker.summary() for worker in self._workers.values()]
+            summaries = []
+            for worker_id, worker in self._workers.items():
+                summary = worker.summary()
+                owner = self._control_owners.get(worker_id)
+                summary["busy"] = owner is not None
+                summary["control_mode"] = (
+                    "task" if owner and owner.startswith("agent:")
+                    else "manual" if owner
+                    else None
+                )
+                summaries.append(summary)
+            return summaries
 
     async def get_frame(self, worker_id: str) -> bytes | None:
         async with self._lock:
