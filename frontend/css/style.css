@@ -687,6 +687,11 @@ textarea:focus {
     animation: activity-card-enter 180ms ease-out;
 }
 
+#logContainer .activity-group,
+#logContainer .activity-group * {
+    font-weight: 400;
+}
+
 @keyframes activity-card-enter {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
