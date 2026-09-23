@@ -92,10 +92,10 @@ def _parse_response_output(
         )
     raw_output_parts.append(f"Status: Action {action_index} {resp_status}{usage_str}")
 
-    for idx, item in enumerate(response.output):
+    for item in response.output:
         item_type = getattr(item, "type", "unknown")
         if item_type == "text":
-            raw_output_parts.append(f"[{idx}] 📝 AI says: {item.text}")
+            raw_output_parts.append(f"📝 AI says: {item.text}")
         elif item_type == "reasoning":
             summaries = []
             if hasattr(item, "summary") and item.summary:
@@ -104,18 +104,18 @@ def _parse_response_output(
                     if t.strip():
                         summaries.append(t)
             if summaries:
-                raw_output_parts.append(f"[{idx}] 💭 AI thinking:")
+                raw_output_parts.append("💭 AI thinking:")
                 for si, st in enumerate(summaries):
                     raw_output_parts.append(f"      {si + 1}. {st}")
             else:
                 raw_output_parts.append(
-                    f"[{idx}] 💭 AI thinking: (model returned no reasoning summary)"
+                    "💭 AI thinking: (model returned no reasoning summary)"
                 )
         elif item_type == "computer_call":
             action_obj = getattr(item, "action", None)
             if action_obj:
                 raw_output_parts.append(
-                    f"[{idx}] 🖥️ AI decided to execute: {describe_action(action_obj)}"
+                    f"🖥️ AI decided to execute: {describe_action(action_obj)}"
                 )
                 if hasattr(item, "pending_safety_checks") and item.pending_safety_checks:
                     for c in item.pending_safety_checks:
@@ -123,19 +123,19 @@ def _parse_response_output(
                             f"      ⚠️ Safety check: [{c.code}] {c.message}"
                         )
             else:
-                raw_output_parts.append(f"[{idx}] 🖥️ computer_call: (no action)")
+                raw_output_parts.append("🖥️ computer_call: (no action)")
         else:
             extracted = False
             if hasattr(item, "content") and item.content:
-                for _ci, c in enumerate(item.content):
+                for c in item.content:
                     c_type = getattr(c, "type", "")
                     if c_type in ("output_text", "text") or hasattr(c, "text"):
                         text = getattr(c, "text", "")
                         if text.strip():
-                            raw_output_parts.append(f"[{idx}] 📝 AI says: {text}")
+                            raw_output_parts.append(f"📝 AI says: {text}")
                             extracted = True
             if not extracted:
-                raw_output_parts.append(f"[{idx}] ❓ {item_type}: {str(item)[:200]}")
+                raw_output_parts.append(f"❓ {item_type}: {str(item)[:200]}")
 
     return raw_output_parts
 

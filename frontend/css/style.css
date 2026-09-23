@@ -723,8 +723,8 @@ textarea:focus {
 .thinking-block[open] summary::before,
 .activity-group[open] summary::before { transform: rotate(90deg); }
 
-.thinking-block summary span,
-.activity-group summary span { margin-right: auto; font-weight: 600; }
+.thinking-block summary span { margin-right: auto; font-weight: 600; }
+.activity-group summary span { margin-right: auto; font-weight: 400; }
 .thinking-block summary small,
 .activity-group summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 
@@ -748,7 +748,7 @@ textarea:focus {
 }
 
 .activity-entry > span:nth-child(2) { white-space: pre-wrap; overflow-wrap: anywhere; }
-.activity-entry.activity-ai > span:nth-child(2) { color: var(--text-secondary); font-weight: 700; }
+.activity-entry.activity-ai > span:nth-child(2) { color: var(--text-secondary); font-weight: 400; }
 .activity-entry.activity-ai-content { font-size: 0.9rem; line-height: 1.5; }
 .activity-entry time { color: var(--text-muted); opacity: 0.65; }
 .activity-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); }
