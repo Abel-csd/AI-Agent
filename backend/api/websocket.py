@@ -306,7 +306,7 @@ async def websocket_endpoint(ws: WebSocket):
                                 await worker_registry.request(worker_id, "stop", timeout=3.0)
                             except Exception:
                                 pass
-                    await ws.send_json({
+                    await controller_event_hub.send(ws, {
                         "type": "status",
                         "data": {
                             "status": "cancelling",
@@ -421,7 +421,7 @@ async def websocket_endpoint(ws: WebSocket):
                             max_iterations=mi,
                             max_retries=mr,
                         )
-                        await ws.send_json({
+                        await controller_event_hub.send(ws, {
                             "type": "final_result",
                             "data": {
                                 "success": result["success"],
@@ -443,7 +443,7 @@ async def websocket_endpoint(ws: WebSocket):
                             },
                         }
                         execution_logs.extend(_report_log_entries(payload))
-                        await ws.send_json(payload)
+                        await controller_event_hub.send(ws, payload)
                     except Exception as e:
                         logger.exception("Agent task error")
                         result = {"success": False, "steps": [], "message": str(e), "total_cost_usd": 0.0}
@@ -456,7 +456,7 @@ async def websocket_endpoint(ws: WebSocket):
                             },
                         }
                         execution_logs.extend(_report_log_entries(payload))
-                        await ws.send_json(payload)
+                        await controller_event_hub.send(ws, payload)
                     finally:
                         report = save_report(
                             task_description=t,
@@ -477,7 +477,7 @@ async def websocket_endpoint(ws: WebSocket):
                             logs=execution_logs,
                         )
                         try:
-                            await ws.send_json({"type": "report_created", "data": {"report": report}})
+                            await controller_event_hub.send(ws, {"type": "report_created", "data": {"report": report}})
                         except Exception:
                             pass
                         optimized_task = result.get("optimized_task", t)
@@ -499,7 +499,7 @@ async def websocket_endpoint(ws: WebSocket):
                                 "worker_id": worker_id,
                             }
                             try:
-                                await ws.send_json({
+                                await controller_event_hub.send(ws, {
                                     "type": "save_prompt",
                                     "data": {
                                         "completion_id": completion_id,
