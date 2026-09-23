@@ -86,6 +86,21 @@ class ControllerEventHubTests(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_direct_send_to_closed_connection_is_safely_removed(self):
+        async def scenario():
+            hub = ControllerEventHub()
+            websocket = FakeWebSocket(should_fail=True)
+            await hub.connect(websocket)
+
+            sent = await hub.send(websocket, {"type": "final_result", "data": {}})
+            websocket.should_fail = False
+            await hub.broadcast({"type": "status", "data": {}})
+
+            self.assertFalse(sent)
+            self.assertEqual(websocket.messages, [])
+
+        asyncio.run(scenario())
+
 
 if __name__ == "__main__":
     unittest.main()

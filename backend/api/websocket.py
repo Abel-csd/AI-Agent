@@ -183,7 +183,7 @@ async def websocket_endpoint(ws: WebSocket):
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
-                await ws.send_json({"type": "error", "data": {"message": "Invalid JSON format"}})
+                await controller_event_hub.send(ws, {"type": "error", "data": {"message": "Invalid JSON format"}})
                 continue
 
             action = msg.get("action")
@@ -193,7 +193,7 @@ async def websocket_endpoint(ws: WebSocket):
                 peer_id = str(msg.get("peer_id", ""))[:128]
                 offer = msg.get("offer")
                 if not worker_id or not peer_id or not isinstance(offer, dict):
-                    await ws.send_json({"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": "Invalid WebRTC offer", "fallback": True}})
+                    await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": "Invalid WebRTC offer", "fallback": True}})
                     continue
                 for existing_peer_id in list(media_peers):
                     await close_media_peer(existing_peer_id)
@@ -204,13 +204,13 @@ async def websocket_endpoint(ws: WebSocket):
                         "ice_servers": settings.WEBRTC_ICE_SERVERS,
                     }, timeout=25.0)
                     media_peers[peer_id] = worker_id
-                    await ws.send_json({"type": "webrtc_answer", "data": {
+                    await controller_event_hub.send(ws, {"type": "webrtc_answer", "data": {
                         "worker_id": worker_id,
                         "peer_id": peer_id,
                         "answer": response["answer"],
                     }})
                 except Exception as exc:
-                    await ws.send_json({"type": "webrtc_error", "data": {
+                    await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {
                         "worker_id": worker_id,
                         "peer_id": peer_id,
                         "message": str(exc),
@@ -234,19 +234,19 @@ async def websocket_endpoint(ws: WebSocket):
                         "peer_id": f"{controller_id}:{peer_id}",
                     }, timeout=5.0)
                     media_peers[peer_id] = worker_id
-                    await ws.send_json({"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
+                    await controller_event_hub.send(ws, {"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
                 except Exception as exc:
-                    await ws.send_json({"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": str(exc), "fallback": False}})
+                    await controller_event_hub.send(ws, {"type": "webrtc_error", "data": {"worker_id": worker_id, "peer_id": peer_id, "message": str(exc), "fallback": False}})
 
             elif action == "manual_control":
                 worker_id = str(msg.get("worker_id", "")).strip()
                 operation = msg.get("operation")
                 if not worker_id:
-                    await ws.send_json({"type": "manual_control_error", "data": {"message": "Target machine is required"}})
+                    await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {"message": "Target machine is required"}})
                     continue
                 if operation == "acquire":
                     if worker_id in current_agents:
-                        await ws.send_json({"type": "manual_control_error", "data": {
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {
                             "worker_id": worker_id,
                             "message": "Stop the AI task before taking manual control",
                         }})
@@ -254,21 +254,21 @@ async def websocket_endpoint(ws: WebSocket):
                     try:
                         acquired = await worker_registry.acquire_control(worker_id, controller_id)
                     except LookupError as exc:
-                        await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
                         continue
                     if not acquired:
-                        await ws.send_json({"type": "manual_control_error", "data": {
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {
                             "worker_id": worker_id,
                             "message": "This machine is controlled by another browser",
                         }})
                         continue
-                    await ws.send_json({"type": "manual_control_state", "data": {"worker_id": worker_id, "active": True}})
+                    await controller_event_hub.send(ws, {"type": "manual_control_state", "data": {"worker_id": worker_id, "active": True}})
                 elif operation == "release":
                     await worker_registry.release_control(worker_id, controller_id)
-                    await ws.send_json({"type": "manual_control_state", "data": {"worker_id": worker_id, "active": False}})
+                    await controller_event_hub.send(ws, {"type": "manual_control_state", "data": {"worker_id": worker_id, "active": False}})
                 elif operation == "input":
                     if not await worker_registry.has_control(worker_id, controller_id):
-                        await ws.send_json({"type": "manual_control_error", "data": {
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {
                             "worker_id": worker_id,
                             "message": "Take control before sending input",
                         }})
@@ -276,22 +276,22 @@ async def websocket_endpoint(ws: WebSocket):
                     try:
                         manual_action = _normalise_manual_action(msg.get("input"))
                     except (TypeError, ValueError) as exc:
-                        await ws.send_json({"type": "manual_control_error", "data": {
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {
                             "worker_id": worker_id,
                             "message": str(exc),
                         }})
                         continue
                     try:
                         result = await worker_registry.request(worker_id, "execute", {"action": manual_action}, timeout=10.0)
-                        await ws.send_json({"type": "manual_control_result", "data": {
+                        await controller_event_hub.send(ws, {"type": "manual_control_result", "data": {
                             "worker_id": worker_id,
                             "input_type": manual_action["type"],
                             "result": result,
                         }})
                     except Exception as exc:
-                        await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
+                        await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {"worker_id": worker_id, "message": str(exc)}})
                 else:
-                    await ws.send_json({"type": "manual_control_error", "data": {"worker_id": worker_id, "message": "Unknown control operation"}})
+                    await controller_event_hub.send(ws, {"type": "manual_control_error", "data": {"worker_id": worker_id, "message": "Unknown control operation"}})
 
             elif action == "stop_task":
                 target_worker_ids = msg.get("target_worker_ids") or list(current_agents)
@@ -315,14 +315,14 @@ async def websocket_endpoint(ws: WebSocket):
                         },
                     })
                 else:
-                    await ws.send_json({"type": "error", "data": {"message": "No task is currently running"}})
+                    await controller_event_hub.send(ws, {"type": "error", "data": {"message": "No task is currently running"}})
 
             elif action == "run_task":
                 task_text = msg.get("task", "").strip()
                 target_worker_ids = msg.get("target_worker_ids") or ["local"]
                 requested_worker_id = target_worker_ids[0] if len(target_worker_ids) == 1 else None
                 if not task_text:
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": "Task description cannot be empty",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -332,7 +332,7 @@ async def websocket_endpoint(ws: WebSocket):
 
                 team_id = msg.get("team_id") or DEFAULT_TEAM_ID
                 if not team_exists(team_id):
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": "Selected team no longer exists",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -341,7 +341,7 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
 
                 if len(target_worker_ids) != 1:
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": "Select exactly one target machine",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -350,7 +350,7 @@ async def websocket_endpoint(ws: WebSocket):
                     continue
                 already_running_ids = [worker_id for worker_id in target_worker_ids if worker_id in current_agents]
                 if already_running_ids:
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": f"A task is already running on: {', '.join(already_running_ids)}",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -360,7 +360,7 @@ async def websocket_endpoint(ws: WebSocket):
                 online_worker_ids = {worker["worker_id"] for worker in await worker_registry.list_workers()}
                 invalid_worker_ids = [worker_id for worker_id in target_worker_ids if worker_id != "local" and worker_id not in online_worker_ids]
                 if invalid_worker_ids:
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": f"Target machine is offline: {', '.join(invalid_worker_ids)}",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -372,7 +372,7 @@ async def websocket_endpoint(ws: WebSocket):
                     if await worker_registry.is_controlled_by_other(worker_id, controller_id)
                 ]
                 if controlled_worker_ids:
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": f"Target machine is under manual control: {', '.join(controlled_worker_ids)}",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -386,7 +386,7 @@ async def websocket_endpoint(ws: WebSocket):
                     target_worker_ids[0] != "local"
                     and not await worker_registry.acquire_control(target_worker_ids[0], execution_owner_id)
                 ):
-                    await ws.send_json({"type": "error", "data": {
+                    await controller_event_hub.send(ws, {"type": "error", "data": {
                         "message": "Target machine control is currently unavailable",
                         "action": "run_task",
                         "code": "RUN_REJECTED",
@@ -530,7 +530,7 @@ async def websocket_endpoint(ws: WebSocket):
                     agent = ComputerUseAgent(on_status=lambda _payload: asyncio.sleep(0), mode=msg.get("mode"), desktop_session=desktop_session)
                     current_agents[worker_id] = agent
                     agents_to_start.append((worker_id, agent))
-                await ws.send_json({"type": "parallel_task_started", "data": {"worker_ids": target_worker_ids}})
+                await controller_event_hub.send(ws, {"type": "parallel_task_started", "data": {"worker_ids": target_worker_ids}})
                 for worker_id, agent in agents_to_start:
                     running_tasks[worker_id] = asyncio.create_task(_run_agent_task(
                         worker_id, agent, task_text, team_id,
@@ -543,10 +543,10 @@ async def websocket_endpoint(ws: WebSocket):
                 completion_id = str(msg.get("completion_id", ""))
                 candidate = pending_completions.get(completion_id)
                 if not candidate:
-                    await ws.send_json({"type": "memory_save_error", "data": {"message": "Save request expired"}})
+                    await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {"message": "Save request expired"}})
                     continue
                 if not team_exists(candidate["team_id"]):
-                    await ws.send_json({"type": "memory_save_error", "data": {
+                    await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {
                         "completion_id": completion_id,
                         "message": "The selected team no longer exists",
                     }})
@@ -557,7 +557,7 @@ async def websocket_endpoint(ws: WebSocket):
                         for key in ("task_description", "optimized_task", "steps", "team_id")
                     })
                     pending_completions.pop(completion_id, None)
-                    await ws.send_json({
+                    await controller_event_hub.send(ws, {
                         "type": "memory_saved",
                         "data": {
                             "completion_id": completion_id,
@@ -566,7 +566,7 @@ async def websocket_endpoint(ws: WebSocket):
                         },
                     })
                 except Exception as e:
-                    await ws.send_json({"type": "memory_save_error", "data": {
+                    await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {
                         "completion_id": completion_id,
                         "worker_id": candidate["worker_id"],
                         "message": str(e),
@@ -575,7 +575,7 @@ async def websocket_endpoint(ws: WebSocket):
             elif action == "discard_completion":
                 completion_id = str(msg.get("completion_id", ""))
                 candidate = pending_completions.pop(completion_id, None)
-                await ws.send_json({
+                await controller_event_hub.send(ws, {
                     "type": "memory_discarded",
                     "data": {
                         "completion_id": completion_id,
@@ -585,34 +585,29 @@ async def websocket_endpoint(ws: WebSocket):
 
             elif action == "get_tasks":
                 team_id = msg.get("team_id") or DEFAULT_TEAM_ID
-                await ws.send_json({"type": "tasks_list", "data": {"tasks": list_all_tasks(team_id)}})
+                await controller_event_hub.send(ws, {"type": "tasks_list", "data": {"tasks": list_all_tasks(team_id)}})
 
             elif action == "ping":
-                await ws.send_json({"type": "pong", "data": {}})
+                await controller_event_hub.send(ws, {"type": "pong", "data": {}})
 
             else:
-                await ws.send_json({"type": "error", "data": {"message": f"Unknown action: {action}"}})
+                await controller_event_hub.send(ws, {"type": "error", "data": {"message": f"Unknown action: {action}"}})
 
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected")
-        for agent in current_agents.values():
-            agent.cancel()
-        for task in running_tasks.values():
-            if not task.done():
-                task.cancel()
     except Exception as e:
         logger.exception("WebSocket handling error")
-        for agent in current_agents.values():
-            agent.cancel()
-        for task in running_tasks.values():
-            if not task.done():
-                task.cancel()
-        try:
-            await ws.send_json({"type": "error", "data": {"message": str(e)}})
-        except Exception:
-            pass
+        await controller_event_hub.send(ws, {"type": "error", "data": {"message": str(e)}})
     finally:
         await controller_event_hub.disconnect(ws)
+        for agent in current_agents.values():
+            agent.cancel()
+        tasks_to_stop = list(running_tasks.values())
+        for task in tasks_to_stop:
+            if not task.done():
+                task.cancel()
+        if tasks_to_stop:
+            await asyncio.gather(*tasks_to_stop, return_exceptions=True)
         for peer_id in list(media_peers):
             await close_media_peer(peer_id)
         await worker_registry.release_all_control(controller_id)

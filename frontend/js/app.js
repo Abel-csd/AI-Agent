@@ -4,6 +4,8 @@
 
 // ════════════════════════ Global State ════════════════════════
 let ws = null;
+let websocketHeartbeatTimer = null;
+let websocketReconnectTimer = null;
 let isRunning = false;
 let currentStepCount = 0;
 let currentMode = "cua";
@@ -114,10 +116,18 @@ const manualControlStatus = $("#manualControlStatus");
 function connectWebSocket() {
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${protocol}//${location.host}/ws`;
+    const socket = new WebSocket(url);
 
-    ws = new WebSocket(url);
+    ws = socket;
 
-    ws.onopen = () => {
+    socket.onopen = () => {
+        clearTimeout(websocketReconnectTimer);
+        clearInterval(websocketHeartbeatTimer);
+        websocketHeartbeatTimer = setInterval(() => {
+            if (socket.readyState === WebSocket.OPEN) {
+                socket.send(JSON.stringify({ action: "ping" }));
+            }
+        }, 15000);
         addLog("Connected to server", "info");
         setStatus("idle", "Ready");
         if (!document.getElementById("agentView").hidden) {
@@ -126,19 +136,24 @@ function connectWebSocket() {
         }
     };
 
-    ws.onclose = () => {
+    socket.onclose = (event) => {
+        if (ws !== socket) return;
+        clearInterval(websocketHeartbeatTimer);
+        websocketHeartbeatTimer = null;
         stopRemoteMedia();
         setManualControlState(null);
-        addLog("Disconnected from server, reconnecting in 3 seconds...", "warning");
+        const detail = event.reason ? `code ${event.code}: ${event.reason}` : `code ${event.code}`;
+        addLog(`Disconnected from server (${detail}), reconnecting in 3 seconds...`, "warning");
         setStatus("error", "Disconnected");
-        setTimeout(connectWebSocket, 3000);
+        clearTimeout(websocketReconnectTimer);
+        websocketReconnectTimer = setTimeout(connectWebSocket, 3000);
     };
 
-    ws.onerror = (err) => {
+    socket.onerror = () => {
         addLog("WebSocket connection error", "error");
     };
 
-    ws.onmessage = (event) => {
+    socket.onmessage = (event) => {
         try {
             const msg = JSON.parse(event.data);
             handleServerMessage(msg);
@@ -1794,7 +1809,11 @@ function startTask() {
     resetConversationRenderQueue();
     stopConversationIdleIndicator();
     logContainer.innerHTML = "";
-    startStream();
+    if (streamingWorkerId !== targetWorkerId || (!remotePeerConnection && !usingFrameFallback)) {
+        startStream();
+    } else {
+        renderMachineScreens();
+    }
 
     setStatus("running", "Submitting task...");
     addWorkerLog(`🚀 Submit task: ${task}`, "info", targetWorkerId);
