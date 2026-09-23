@@ -750,6 +750,7 @@ textarea:focus {
 .activity-entry > span:nth-child(2) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity-entry.activity-ai > span:nth-child(2) { color: var(--text-secondary); font-weight: 400; }
 .activity-group-status .activity-entry > span:nth-child(2) { color: var(--text-secondary); }
+.activity-group-action .activity-entry > span:nth-child(2) { color: var(--text-secondary); }
 .activity-entry.activity-ai-content { font-size: 0.9rem; line-height: 1.5; }
 .activity-entry time { color: var(--text-muted); opacity: 0.65; }
 .activity-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); }
