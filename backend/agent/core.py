@@ -304,7 +304,7 @@ class ComputerUseAgent:
 
         except Exception as e:
             logger.exception("Task execution error")
-            await notify("error", {"message": str(e)})
+            await notify("error", {"message": str(e), "terminal": True})
             return {
                 "success": False,
                 "steps": ctx.successful_steps,
