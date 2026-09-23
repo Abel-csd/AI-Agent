@@ -187,24 +187,25 @@ function handleServerMessage(msg) {
 
         case "ai_message":
             if (data.messages) {
+                clearLiveActivityStreams(data.worker_id);
                 data.messages.forEach((message) => addWorkerLog(message, "ai", data.worker_id));
             }
             break;
 
         case "reasoning":
-            if (!data.worker_id || data.worker_id === selectedWorkerId) renderThinking(data);
+            // Completed reasoning is included in the final Activity response dump.
             break;
 
         case "assistant_output":
-            if (!data.worker_id || data.worker_id === selectedWorkerId) renderAssistantOutput(data);
+            // Completed output is included in the final Activity response dump.
             break;
 
         case "assistant_output_delta":
-            if (!data.worker_id || data.worker_id === selectedWorkerId) renderAssistantOutputDelta(data);
+            appendLiveActivityDelta(data, liveAssistantMessages, "📝 AI says: ");
             break;
 
         case "reasoning_delta":
-            if (!data.worker_id || data.worker_id === selectedWorkerId) renderReasoningDelta(data);
+            appendLiveActivityDelta(data, liveThinkingBlocks, "💭 AI thinking: ");
             break;
 
         case "safety_check":
@@ -540,7 +541,7 @@ function addWorkerLog(message, level = "info", workerId = selectedWorkerId) {
     const container = workerConversationContainer(workerId);
     if (container === logContainer) {
         markConversationActivity();
-        enqueueConversationRender(() => addActivity(message, level, workerId, container));
+        addActivity(message, level, workerId, container, false);
     } else {
         addActivity(message, level, workerId, container, false);
     }
@@ -904,6 +905,33 @@ function addActivity(message, level = "info", workerId = "", container = logCont
         if (activeActivityStream === entry.streamDone) activeActivityStream = null;
     });
     return entry;
+}
+
+function appendLiveActivityDelta(data, streams, label) {
+    const key = streamKey(data);
+    let entry = streams.get(key);
+    if (!entry) {
+        const container = workerConversationContainer(data.worker_id);
+        entry = addActivity(label, "ai", data.worker_id, container, false);
+        streams.set(key, entry);
+    }
+    const text = entry.children[1];
+    text.textContent += data.delta || "";
+    entry.closest(".activity-group")?.querySelector("summary small")?.replaceChildren(
+        document.createTextNode(text.textContent.slice(0, 80))
+    );
+    if (entry.closest("#logContainer")) followConversation(true);
+}
+
+function clearLiveActivityStreams(workerId) {
+    const prefix = `${workerId || "local"}:`;
+    [liveAssistantMessages, liveThinkingBlocks].forEach((streams) => {
+        for (const [key, entry] of streams) {
+            if (!key.startsWith(prefix)) continue;
+            entry.remove();
+            streams.delete(key);
+        }
+    });
 }
 
 function addLog(message, level = "info") {
