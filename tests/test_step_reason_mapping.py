@@ -41,17 +41,17 @@ class StepReasonMappingTests(unittest.TestCase):
             (3, 'Check that Default is "Adjust according to available space".'),
         )
 
-    def test_response_status_includes_resolved_step(self):
+    def test_response_status_includes_ai_call_sequence(self):
         response = SimpleNamespace(status="completed", usage=None, output=[])
 
         lines = _parse_response_output(
             response,
             CostTracker(),
             SimpleNamespace(),
-            step_index=3,
+            action_index=3,
         )
 
-        self.assertEqual(lines[0], "Status: Step 3 completed")
+        self.assertEqual(lines[0], "Status: Action 3 completed")
 
     def test_execution_stores_test_step_instead_of_action_description(self):
         class FakeStrategy:

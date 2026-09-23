@@ -81,8 +81,9 @@
                                         </div>
                                         <button id="expandMachinePanel" class="machine-expand-trigger" type="button" onclick="setMachinePanelExpanded(true)" aria-controls="expandedMachinePanel" aria-expanded="false" aria-label="Expand remote machine view"></button>
                                     </aside>
-                                    <aside class="usage-panel" aria-label="Usage details"><div class="section-header"><h3>Usage</h3></div><div class="current-cost"><span>Current cost</span><strong id="currentCostValue">$0.000000</strong></div><div id="usageContainer" class="usage-container"><p class="empty-hint">No usage yet</p></div></aside>
-                                    <aside class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
+                                    <aside id="usagePanel" class="usage-panel" aria-label="Usage details"><div class="section-header"><h3>Usage</h3></div><div class="current-cost"><span>Current cost</span><strong id="currentCostValue">$0.000000</strong></div><div id="usageContainer" class="usage-container"><p class="empty-hint">No usage yet</p></div></aside>
+                                    <div id="usageResizeHandle" class="usage-resize-handle" role="separator" aria-label="Resize Usage and Execution Steps" aria-orientation="horizontal" tabindex="0"></div>
+                                    <aside id="executionStepsPanel" class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                                 </div>
                             </div>
                         </div>

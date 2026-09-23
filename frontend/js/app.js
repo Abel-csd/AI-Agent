@@ -96,6 +96,9 @@ const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const usageContainer = $("#usageContainer");
 const currentCostValue = $("#currentCostValue");
+const usagePanel = $("#usagePanel");
+const usageResizeHandle = $("#usageResizeHandle");
+const executionStepsPanel = $("#executionStepsPanel");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
 const taskTeamSelect = $("#taskTeamSelect");
@@ -1946,6 +1949,52 @@ function initLogResizer() {
     });
 }
 
+function initUsageResizer() {
+    const minimumUsageHeight = 96;
+    const minimumStepsHeight = 110;
+
+    const applyHeight = (height) => {
+        const combinedHeight = usagePanel.getBoundingClientRect().height
+            + executionStepsPanel.getBoundingClientRect().height;
+        const maximumUsageHeight = Math.max(minimumUsageHeight, combinedHeight - minimumStepsHeight);
+        const nextHeight = Math.max(minimumUsageHeight, Math.min(height, maximumUsageHeight));
+        usagePanel.style.flexBasis = `${nextHeight}px`;
+        usagePanel.style.height = `${nextHeight}px`;
+        localStorage.setItem("usagePanelHeight", String(Math.round(nextHeight)));
+    };
+
+    const savedHeight = Number.parseInt(localStorage.getItem("usagePanelHeight") || "", 10);
+    if (Number.isFinite(savedHeight)) {
+        requestAnimationFrame(() => applyHeight(savedHeight));
+    }
+
+    usageResizeHandle.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        const startY = event.clientY;
+        const startHeight = usagePanel.getBoundingClientRect().height;
+        usageResizeHandle.setPointerCapture(event.pointerId);
+        usageResizeHandle.classList.add("is-dragging");
+
+        const resize = (moveEvent) => applyHeight(startHeight + moveEvent.clientY - startY);
+        const finish = () => {
+            usageResizeHandle.classList.remove("is-dragging");
+            usageResizeHandle.removeEventListener("pointermove", resize);
+            usageResizeHandle.removeEventListener("pointerup", finish);
+            usageResizeHandle.removeEventListener("pointercancel", finish);
+        };
+        usageResizeHandle.addEventListener("pointermove", resize);
+        usageResizeHandle.addEventListener("pointerup", finish);
+        usageResizeHandle.addEventListener("pointercancel", finish);
+    });
+
+    usageResizeHandle.addEventListener("keydown", (event) => {
+        if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+        event.preventDefault();
+        const delta = event.key === "ArrowDown" ? 16 : -16;
+        applyHeight(usagePanel.getBoundingClientRect().height + delta);
+    });
+}
+
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
     if (selectedWorkerId && activeWorkerIds.has(selectedWorkerId)) {
@@ -2579,6 +2628,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadTeams();
     loadReports();
     initLogResizer();
+    initUsageResizer();
     initManualRemoteControl();
     initTeamNameEditorOutsideClick();
     if (framePreviewChannel) {

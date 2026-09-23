@@ -65,11 +65,11 @@ class CostTrackerUsageTests(unittest.TestCase):
         async def notify(message_type, data):
             events.append((message_type, data))
 
-        asyncio.run(tracker.emit_current_cost(notify, phase="execution", step_index=2))
+        asyncio.run(tracker.emit_current_cost(notify, phase="execution", action_index=2))
 
         self.assertEqual(events[0][0], "usage_update")
         self.assertAlmostEqual(events[0][1]["current_cost_usd"], 0.6)
-        self.assertEqual(events[0][1]["step_index"], 2)
+        self.assertEqual(events[0][1]["action_index"], 2)
 
 
 if __name__ == "__main__":

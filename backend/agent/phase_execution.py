@@ -51,7 +51,7 @@ def _parse_response_output(
     response,
     cost_tracker: CostTracker,
     strategy: ModelStrategy,
-    step_index: int,
+    action_index: int,
 ) -> list[str]:
     """
     Build the raw-output log lines for one model response and accumulate
@@ -90,7 +90,7 @@ def _parse_response_output(
             raw_usage=raw_usage,
             model=strategy.model,
         )
-    raw_output_parts.append(f"Status: Step {step_index} {resp_status}{usage_str}")
+    raw_output_parts.append(f"Status: Action {action_index} {resp_status}{usage_str}")
 
     for idx, item in enumerate(response.output):
         item_type = getattr(item, "type", "unknown")
@@ -352,7 +352,7 @@ async def run_execution_phase(
             ctx.current_test_step,
         )
         # ── Parse and log response ──────────────────────────
-        raw_output_parts = _parse_response_output(response, cost_tracker, strategy, step_index)
+        raw_output_parts = _parse_response_output(response, cost_tracker, strategy, action_sequence_index)
         await notify_fn("ai_message", {"messages": [
             f"━━━ AI Response (round {iteration + 1}, id: {response_id}) ━━━",
             *raw_output_parts,
@@ -360,7 +360,7 @@ async def run_execution_phase(
         await cost_tracker.emit_current_cost(
             notify_fn,
             phase="execution",
-            step_index=step_index,
+            action_index=action_sequence_index,
         )
 
         if reasoning_messages:
