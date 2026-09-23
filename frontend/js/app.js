@@ -427,12 +427,12 @@ function handleError(data) {
 function handleWorkerOccupancy(data) {
     const workerId = data.worker_id;
     if (!workerId) return;
-    if (data.busy && !activeWorkerIds.has(workerId)) occupiedWorkerIds.add(workerId);
+    if (data.busy && data.control_mode !== "task" && !activeWorkerIds.has(workerId)) occupiedWorkerIds.add(workerId);
     else occupiedWorkerIds.delete(workerId);
     const worker = workers.find((item) => item.worker_id === workerId);
     if (worker) {
         worker.busy = Boolean(data.busy);
-        worker.status = data.busy ? "busy" : "free";
+        worker.status = data.busy ? (data.control_mode === "task" ? "running" : "busy") : "free";
         worker.control_mode = data.control_mode || null;
     }
     updateTaskControls();
@@ -1145,7 +1145,7 @@ async function loadWorkers({ retryEmpty = true } = {}) {
         workers = data.workers || [];
         occupiedWorkerIds = new Set(
             workers
-                .filter((worker) => worker.busy && !activeWorkerIds.has(worker.worker_id))
+                .filter((worker) => worker.busy && worker.control_mode !== "task" && !activeWorkerIds.has(worker.worker_id))
                 .map((worker) => worker.worker_id)
         );
         if (!workers.some((worker) => worker.worker_id === selectedWorkerId)) {
@@ -1177,7 +1177,7 @@ function renderWorkerTargets() {
         return;
     }
     machineTargetList.innerHTML = workers.map((worker) => `
-        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""} ${occupiedWorkerIds.has(worker.worker_id) ? "occupied" : "free"}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
+        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) || worker.status === "running" ? "running" : occupiedWorkerIds.has(worker.worker_id) ? "occupied" : "free"}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
         <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
     machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
         item.addEventListener("click", () => selectWorker(item.dataset.workerId));
@@ -1215,7 +1215,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free"}</small></header>
+            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) || worker.status === "running" ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free"}</small></header>
             <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
@@ -1223,7 +1223,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         const status = machineScreenGrid.querySelector(
             `.machine-screen-card[data-worker-id="${CSS.escape(worker.worker_id)}"] header small`
         );
-        if (status) status.textContent = activeWorkerIds.has(worker.worker_id)
+        if (status) status.textContent = activeWorkerIds.has(worker.worker_id) || worker.status === "running"
             ? "Running"
             : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free";
     });
