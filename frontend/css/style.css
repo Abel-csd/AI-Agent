@@ -733,12 +733,12 @@ textarea:focus {
     gap: 9px;
     padding: 3px 0;
     color: var(--text-muted);
-    font-size: 0.9rem;
-    line-height: 1.5;
+    font-size: 0.72rem;
 }
 
 .activity-entry > span:nth-child(2) { white-space: pre-wrap; overflow-wrap: anywhere; }
 .activity-entry.activity-ai > span:nth-child(2) { color: var(--text-secondary); font-weight: 700; }
+.activity-entry.activity-ai-content { font-size: 0.9rem; line-height: 1.5; }
 .activity-entry time { color: var(--text-muted); opacity: 0.65; }
 .activity-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); }
 .activity-success .activity-dot { background: var(--accent-green); }

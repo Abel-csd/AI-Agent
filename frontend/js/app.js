@@ -885,6 +885,9 @@ function addActivity(message, level = "info", workerId = "", container = logCont
     const group = getActivityGroup(workerId, container);
     const entry = document.createElement("div");
     entry.className = `activity-entry activity-${level}`;
+    if (/AI (?:says|thinking):/i.test(String(message))) {
+        entry.classList.add("activity-ai-content");
+    }
     const dot = document.createElement("span");
     dot.className = "activity-dot";
     const text = document.createElement("span");
