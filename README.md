@@ -98,6 +98,9 @@ mDNS 隐藏的 ICE 地址，而 VM 无法跨越虚拟网络解析该地址。系
 
 - worker 必须在目标机器的**已登录桌面会话**中运行。若用 Windows 服务、锁屏会话或 RDP 断开后的非交互会话运行，`pyautogui` 可能无法看到或操作正确桌面。
 - 目标机器的屏幕必须保持可用；锁屏、睡眠和安全桌面弹窗会阻止截图或自动化操作。
+- WebRTC 在临时抓屏失败时会显示 `LOST SCREEN`，并在桌面恢复后自动继续，不会因单次失败终止视频轨道。
+- 若通过 Windows RDP 连接目标机器，最小化 RDP 客户端可能让 Windows 停止渲染远程桌面。需要在运行 RDP 客户端的电脑上以管理员身份设置 `HKLM\Software\Microsoft\Terminal Server Client` 下的 DWORD `RemoteDesktop_SuppressWhenMinimized=2`；64 位 Windows 上若使用 32 位客户端，还需在 `HKLM\Software\Wow6432Node\Microsoft\Terminal Server Client` 设置相同值，然后重启 RDP 客户端。
+- 若使用 Hyper-V、VMware 或 VirtualBox，请关闭“窗口最小化时暂停/挂起虚拟机”一类选项。无论使用哪种方式，VM 内的 Windows 会话都不能锁屏或注销。
 - Agent 页面没有机器时，先检查目标机器的 `CONTROLLER_URL` IP 和 `WORKER_TOKEN`，再从目标机器执行 `Test-NetConnection 192.168.1.20 -Port 8000` 验证网络与防火墙。
 - 同一个 `WORKER_ID` 后连接的机器会替换先连接的机器，因此请为每台机器配置唯一 ID。
 - 不应在目标机器运行 `run.py`；那会额外启动一个独立控制平台，不能让当前控制端管理该机器。

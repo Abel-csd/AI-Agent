@@ -12,4 +12,5 @@ if __name__ == "__main__":
         port=settings.PORT,
         reload=True,
         log_level="info",
+        ws_per_message_deflate=False,
     )

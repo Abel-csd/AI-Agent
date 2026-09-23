@@ -101,7 +101,12 @@ def _draw_cursor(img: Image.Image, mon_left: int, mon_top: int,
     del draw
 
 
-def capture_display_image_sync(display_width: int, display_height: int) -> Optional[Image.Image]:
+def capture_display_image_sync(
+    display_width: int,
+    display_height: int,
+    *,
+    log_errors: bool = True,
+) -> Optional[Image.Image]:
     """Capture the selected monitor as a resized RGB PIL image with cursor overlay."""
     try:
         with mss.mss() as sct:
@@ -122,7 +127,8 @@ def capture_display_image_sync(display_width: int, display_height: int) -> Optio
             )
             return img
     except Exception as e:
-        logger.error(f"Stream capture failed: {e}")
+        if log_errors:
+            logger.error(f"Stream capture failed: {e}")
         return None
 
 

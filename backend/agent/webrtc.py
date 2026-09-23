@@ -1,12 +1,35 @@
 """Worker-side WebRTC desktop video support."""
 
 import asyncio
+import logging
 from fractions import Fraction
 
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from av import VideoFrame
+from PIL import Image, ImageDraw, ImageFont
 
 from backend.agent.screenshot import capture_display_image_sync
+
+logger = logging.getLogger(__name__)
+
+
+def _create_lost_screen_image(width: int, height: int) -> Image.Image:
+    image = Image.new("RGB", (width, height), "#111318")
+    draw = ImageDraw.Draw(image)
+    font_size = max(18, min(72, min(width, height) // 8))
+    try:
+        font = ImageFont.truetype("arial.ttf", font_size)
+    except OSError:
+        font = ImageFont.load_default()
+    message = "LOST SCREEN"
+    left, top, right, bottom = draw.textbbox((0, 0), message, font=font)
+    draw.text(
+        ((width - (right - left)) // 2, (height - (bottom - top)) // 2),
+        message,
+        fill="#f3f4f6",
+        font=font,
+    )
+    return image
 
 
 class DesktopVideoTrack(VideoStreamTrack):
@@ -19,6 +42,8 @@ class DesktopVideoTrack(VideoStreamTrack):
         self.fps = max(1, min(fps, 30))
         self._next_frame_at = 0.0
         self._pts = 0
+        self._lost_screen_image = _create_lost_screen_image(width, height)
+        self._capture_unavailable = False
 
     async def recv(self) -> VideoFrame:
         loop = asyncio.get_running_loop()
@@ -26,9 +51,21 @@ class DesktopVideoTrack(VideoStreamTrack):
         if self._next_frame_at > now:
             await asyncio.sleep(self._next_frame_at - now)
         self._next_frame_at = max(self._next_frame_at + 1 / self.fps, loop.time())
-        image = await asyncio.to_thread(capture_display_image_sync, self.width, self.height)
+        image = await asyncio.to_thread(
+            capture_display_image_sync,
+            self.width,
+            self.height,
+            log_errors=False,
+        )
         if image is None:
-            raise RuntimeError("Desktop capture failed")
+            if not self._capture_unavailable:
+                logger.warning("Desktop capture unavailable; showing LOST SCREEN")
+            self._capture_unavailable = True
+            image = self._lost_screen_image
+        else:
+            if self._capture_unavailable:
+                logger.info("Desktop capture resumed")
+            self._capture_unavailable = False
         frame = VideoFrame.from_image(image)
         self._pts += 90_000 // self.fps
         frame.pts = self._pts
