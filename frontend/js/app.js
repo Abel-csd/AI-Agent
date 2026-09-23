@@ -30,7 +30,8 @@ let manualScrollInFlight = false;
 let pendingManualScroll = null;
 const MANUAL_SCROLL_SENSITIVITY = 4;
 let machinePanelTransitionInProgress = false;
-let workerRefreshTimer = null;
+let framePollingTimer = null;
+let workerStatusRefreshTimer = null;
 let workerLoadController = null;
 let workerLoadGeneration = 0;
 let streamingWorkerId = null;
@@ -291,10 +292,17 @@ function handleServerMessage(msg) {
             break;
 
         case "parallel_task_started":
-            (data.worker_ids || []).forEach((workerId) => activeWorkerIds.add(workerId));
+            (data.worker_ids || []).forEach((workerId) => {
+                activeWorkerIds.add(workerId);
+                occupiedWorkerIds.delete(workerId);
+            });
             isRunning = activeWorkerIds.size > 0;
             updateTaskControls();
             renderMachineScreens();
+            break;
+
+        case "worker_occupancy":
+            handleWorkerOccupancy(data);
             break;
 
         case "pong":
@@ -399,6 +407,21 @@ function handleError(data) {
     if (String(data.message || "").includes("Target machine is offline")) {
         loadWorkers();
     }
+}
+
+function handleWorkerOccupancy(data) {
+    const workerId = data.worker_id;
+    if (!workerId) return;
+    if (data.busy && !activeWorkerIds.has(workerId)) occupiedWorkerIds.add(workerId);
+    else occupiedWorkerIds.delete(workerId);
+    const worker = workers.find((item) => item.worker_id === workerId);
+    if (worker) {
+        worker.busy = Boolean(data.busy);
+        worker.status = data.busy ? "busy" : "free";
+        worker.control_mode = data.control_mode || null;
+    }
+    updateTaskControls();
+    renderMachineScreens();
 }
 
 // ════════════════════════ UI Updates ════════════════════════
@@ -960,15 +983,15 @@ function beginFrameFallback() {
     const workerId = selectedWorkerId;
     const generation = frameStreamGeneration;
     renderMachineScreens(workerId, generation);
-    workerRefreshTimer = setInterval(() => {
+    framePollingTimer = setInterval(() => {
         renderMachineScreens(workerId, generation);
     }, 150);
 }
 
 function stopFramePolling() {
-    if (workerRefreshTimer) {
-        clearInterval(workerRefreshTimer);
-        workerRefreshTimer = null;
+    if (framePollingTimer) {
+        clearInterval(framePollingTimer);
+        framePollingTimer = null;
     }
     streamingWorkerId = null;
     frameStreamGeneration += 1;
@@ -1138,7 +1161,7 @@ function renderWorkerTargets() {
         return;
     }
     machineTargetList.innerHTML = workers.map((worker) => `
-        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""} ${occupiedWorkerIds.has(worker.worker_id) ? "occupied" : ""}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
+        <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) ? "running" : ""} ${occupiedWorkerIds.has(worker.worker_id) ? "occupied" : "free"}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
         <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
     machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
         item.addEventListener("click", () => selectWorker(item.dataset.workerId));
@@ -1176,7 +1199,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Online"}</small></header>
+            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free"}</small></header>
             <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
@@ -1186,7 +1209,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         );
         if (status) status.textContent = activeWorkerIds.has(worker.worker_id)
             ? "Running"
-            : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Online";
+            : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free";
     });
     if (!usingFrameFallback) return;
     const frameTime = Date.now();
@@ -1824,13 +1847,13 @@ function setSavedTasksAutoRefresh(enabled) {
 }
 
 function setWorkerAutoRefresh(enabled) {
-    if (workerRefreshTimer) {
-        clearInterval(workerRefreshTimer);
-        workerRefreshTimer = null;
+    if (workerStatusRefreshTimer) {
+        clearInterval(workerStatusRefreshTimer);
+        workerStatusRefreshTimer = null;
     }
     if (enabled) {
         loadWorkers({ retryEmpty: false });
-        workerRefreshTimer = setInterval(() => loadWorkers({ retryEmpty: false }), 3000);
+        workerStatusRefreshTimer = setInterval(() => loadWorkers({ retryEmpty: false }), 3000);
     }
 }
 

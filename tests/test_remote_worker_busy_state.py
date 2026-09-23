@@ -19,6 +19,7 @@ class RemoteWorkerBusyStateTests(unittest.TestCase):
 
             available = (await registry.list_workers())[0]
             self.assertFalse(available["busy"])
+            self.assertEqual(available["status"], "free")
             self.assertIsNone(available["control_mode"])
 
             self.assertTrue(await registry.acquire_control(
@@ -26,12 +27,14 @@ class RemoteWorkerBusyStateTests(unittest.TestCase):
             ))
             occupied = (await registry.list_workers())[0]
             self.assertTrue(occupied["busy"])
+            self.assertEqual(occupied["status"], "busy")
             self.assertEqual(occupied["control_mode"], "task")
             self.assertNotIn("control_owner", occupied)
 
             await registry.release_control("machine-a", "agent:controller-id:machine-a")
             released = (await registry.list_workers())[0]
             self.assertFalse(released["busy"])
+            self.assertEqual(released["status"], "free")
 
         asyncio.run(scenario())
 

@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from backend.api.event_hub import controller_event_hub
 from backend.agent.core import ComputerUseAgent
 from backend.agent.remote_desktop import RemoteDesktopSession, RemoteWorker, worker_registry
 from backend.agent.report_store import save_report
@@ -153,9 +154,10 @@ async def websocket_endpoint(ws: WebSocket):
       { "action": "ping" }
 
     Server → client messages:
-    { "type": "status|step|screenshot|error|complete|cached_hit|ai_message|safety_check|reasoning|final_result|report_created|tasks_list|pong", "data": {...} }
+    { "type": "status|step|screenshot|error|complete|cached_hit|ai_message|safety_check|reasoning|worker_occupancy|final_result|report_created|tasks_list|pong", "data": {...} }
     """
     await ws.accept()
+    await controller_event_hub.connect(ws)
     logger.info("WebSocket client connected")
 
     controller_id = uuid.uuid4().hex
@@ -391,6 +393,14 @@ async def websocket_endpoint(ws: WebSocket):
                         "worker_id": requested_worker_id,
                     }})
                     continue
+                await controller_event_hub.broadcast({
+                    "type": "worker_occupancy",
+                    "data": {
+                        "worker_id": target_worker_ids[0],
+                        "busy": True,
+                        "control_mode": "task",
+                    },
+                })
 
                 async def _run_agent_task(worker_id: str, a: ComputerUseAgent, t: str, team: str, mi: int, mr: int, control_owner_id: str):
                     started_at = time.perf_counter()
@@ -400,10 +410,7 @@ async def websocket_endpoint(ws: WebSocket):
                     async def on_status(payload: dict):
                         execution_logs.extend(_report_log_entries(payload))
                         payload["data"]["worker_id"] = worker_id
-                        try:
-                            await ws.send_json(payload)
-                        except Exception:
-                            pass
+                        await controller_event_hub.broadcast(payload)
 
                     a.on_status = on_status
                     a.replay._notify = a._notify
@@ -508,6 +515,14 @@ async def websocket_endpoint(ws: WebSocket):
                         if running_tasks.get(worker_id) is asyncio.current_task():
                             running_tasks.pop(worker_id, None)
                         await worker_registry.release_control(worker_id, control_owner_id)
+                        await controller_event_hub.broadcast({
+                            "type": "worker_occupancy",
+                            "data": {
+                                "worker_id": worker_id,
+                                "busy": False,
+                                "control_mode": None,
+                            },
+                        })
 
                 agents_to_start = []
                 for worker_id in target_worker_ids:
@@ -597,6 +612,7 @@ async def websocket_endpoint(ws: WebSocket):
         except Exception:
             pass
     finally:
+        await controller_event_hub.disconnect(ws)
         for peer_id in list(media_peers):
             await close_media_peer(peer_id)
         await worker_registry.release_all_control(controller_id)

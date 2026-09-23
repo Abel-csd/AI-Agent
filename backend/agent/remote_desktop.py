@@ -91,6 +91,7 @@ class RemoteWorkerRegistry:
                 summary = worker.summary()
                 owner = self._control_owners.get(worker_id)
                 summary["busy"] = owner is not None
+                summary["status"] = "busy" if owner else "free"
                 summary["control_mode"] = (
                     "task" if owner and owner.startswith("agent:")
                     else "manual" if owner
