@@ -51,6 +51,7 @@ def _parse_response_output(
     response,
     cost_tracker: CostTracker,
     strategy: ModelStrategy,
+    step_index: int,
 ) -> list[str]:
     """
     Build the raw-output log lines for one model response and accumulate
@@ -89,7 +90,7 @@ def _parse_response_output(
             raw_usage=raw_usage,
             model=strategy.model,
         )
-    raw_output_parts.append(f"Status: {resp_status}{usage_str}")
+    raw_output_parts.append(f"Status: Step {step_index} {resp_status}{usage_str}")
 
     for idx, item in enumerate(response.output):
         item_type = getattr(item, "type", "unknown")
@@ -342,14 +343,26 @@ async def run_execution_phase(
         action_sequence_index = ctx.iteration_offset + iteration + 1
         response_id = getattr(response, "id", "unknown")
 
+        reasoning_messages = _extract_reasoning(response)
+        combined_text = _extract_text_output(response)
+        model_step_context = "\n".join([combined_text, *reasoning_messages])
+        step_index, test_step_reason = _resolve_test_step(
+            optimized_steps,
+            model_step_context,
+            ctx.current_test_step,
+        )
         # ── Parse and log response ──────────────────────────
-        raw_output_parts = _parse_response_output(response, cost_tracker, strategy)
+        raw_output_parts = _parse_response_output(response, cost_tracker, strategy, step_index)
         await notify_fn("ai_message", {"messages": [
             f"━━━ AI Response (round {iteration + 1}, id: {response_id}) ━━━",
             *raw_output_parts,
         ]})
+        await cost_tracker.emit_current_cost(
+            notify_fn,
+            phase="execution",
+            step_index=step_index,
+        )
 
-        reasoning_messages = _extract_reasoning(response)
         if reasoning_messages:
             await notify_fn("reasoning", {
                 "messages": reasoning_messages, "iteration": iteration + 1,
@@ -359,13 +372,6 @@ async def run_execution_phase(
             it for it in response.output
             if hasattr(it, "type") and it.type == "computer_call"
         ]
-        combined_text = _extract_text_output(response)
-        model_step_context = "\n".join([combined_text, *reasoning_messages])
-        step_index, test_step_reason = _resolve_test_step(
-            optimized_steps,
-            model_step_context,
-            ctx.current_test_step,
-        )
         if test_step_reason:
             ctx.current_test_step = step_index
             action_reason = test_step_reason

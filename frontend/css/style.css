@@ -684,6 +684,12 @@ textarea:focus {
     border-radius: 12px;
     background: rgba(255, 255, 255, 0.018);
     overflow: hidden;
+    animation: activity-card-enter 180ms ease-out;
+}
+
+@keyframes activity-card-enter {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 
 .thinking-block summary,
@@ -742,7 +748,6 @@ textarea:focus {
 .activity-entry time { color: var(--text-muted); opacity: 0.65; }
 .activity-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); }
 .activity-group-ai { border-left: 3px solid var(--accent-purple); }
-.activity-group-usage { border-left: 3px solid var(--accent-green); }
 .activity-group-action { border-left: 3px solid var(--accent-blue); }
 .activity-group-status { border-left: 3px solid var(--accent-yellow); }
 .activity-group-alert { border-left: 3px solid var(--accent-red); }
@@ -752,6 +757,56 @@ textarea:focus {
 .activity-ai .activity-dot { background: var(--accent-purple); }
 
 /* ────────── Steps Panel ────────── */
+.usage-panel {
+    flex: 0 0 auto;
+    max-height: 220px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: var(--bg-secondary);
+}
+
+.usage-panel .section-header {
+    padding: 10px 14px;
+    margin-bottom: 0;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.current-cost {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-color);
+    background: rgba(52, 211, 153, 0.05);
+}
+
+.current-cost span { color: var(--text-muted); font-size: 0.7rem; }
+.current-cost strong { color: var(--accent-green); font-size: 1rem; font-variant-numeric: tabular-nums; }
+
+.usage-container {
+    overflow-y: auto;
+    max-height: 176px;
+    padding: 10px;
+}
+
+.usage-card {
+    margin-bottom: 8px;
+    padding: 9px 10px;
+    border: 1px solid var(--border-color);
+    border-left: 3px solid var(--accent-green);
+    border-radius: 6px;
+    background: rgba(52, 211, 153, 0.05);
+    animation: activity-card-enter 180ms ease-out;
+}
+
+.usage-card:last-child { margin-bottom: 0; }
+.usage-card strong { display: block; margin-bottom: 4px; color: var(--accent-green); font-size: 0.7rem; }
+.usage-card p { margin: 0; color: var(--text-secondary); font-size: 0.7rem; line-height: 1.45; overflow-wrap: anywhere; white-space: pre-wrap; }
+
 .steps-panel {
     background: var(--bg-secondary);
     display: flex;
@@ -1141,6 +1196,8 @@ textarea:focus {
 }
 
 @media (prefers-reduced-motion: reduce) {
+    .activity-group,
+    .usage-card,
     .conversation-idle-thinking,
     .thinking-spark,
     .thinking-dots i,

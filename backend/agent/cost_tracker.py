@@ -145,6 +145,13 @@ class CostTracker:
 
     # ── Frontend reporting ───────────────────────────────────
 
+    async def emit_current_cost(self, notify_fn: Callable, **context) -> None:
+        """Emit the task's cumulative estimated cost after a billable phase."""
+        await notify_fn("usage_update", {
+            "current_cost_usd": self.total_cost_usd,
+            **context,
+        })
+
     async def emit_grand_total(self, notify_fn: Callable) -> None:
         """Emit the grand-total cost banner to the frontend log."""
         ai_combined_in = self.analysis_input_tokens + self.ai_total_input_tokens

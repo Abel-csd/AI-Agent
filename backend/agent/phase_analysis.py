@@ -133,6 +133,7 @@ async def run_analysis_phase(
     )
     ctx.optimized_task = analysis["optimized_task"]
     cost_tracker.add_analysis(analysis)
+    await cost_tracker.emit_current_cost(notify_fn, phase="analysis")
 
     cost_msg = (
         f"tokens: input={analysis['input_tokens']} output={analysis['output_tokens']} "

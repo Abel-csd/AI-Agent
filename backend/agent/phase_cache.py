@@ -41,6 +41,7 @@ async def run_cache_phase(
     logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
     replay_result = await replay_engine.replay_steps(cached_steps)
     cost_tracker.add_replay(replay_result)
+    await cost_tracker.emit_current_cost(notify_fn, phase="replay")
 
     if replay_result["ok"]:
         await cost_tracker.emit_grand_total(notify_fn)

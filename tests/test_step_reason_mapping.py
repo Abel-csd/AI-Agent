@@ -6,6 +6,7 @@ from backend.agent.cost_tracker import CostTracker
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.phase_execution import (
     _parse_optimized_steps,
+    _parse_response_output,
     _resolve_test_step,
     run_execution_phase,
 )
@@ -39,6 +40,18 @@ class StepReasonMappingTests(unittest.TestCase):
             _resolve_test_step(self.steps, "CURRENT_STEP: 999", 3),
             (3, 'Check that Default is "Adjust according to available space".'),
         )
+
+    def test_response_status_includes_resolved_step(self):
+        response = SimpleNamespace(status="completed", usage=None, output=[])
+
+        lines = _parse_response_output(
+            response,
+            CostTracker(),
+            SimpleNamespace(),
+            step_index=3,
+        )
+
+        self.assertEqual(lines[0], "Status: Step 3 completed")
 
     def test_execution_stores_test_step_instead_of_action_description(self):
         class FakeStrategy:

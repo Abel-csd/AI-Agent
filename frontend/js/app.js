@@ -94,6 +94,8 @@ const stepCounter = $("#stepCounter");
 const screenshotPlaceholder = $("#screenshotPlaceholder");
 const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
+const usageContainer = $("#usageContainer");
+const currentCostValue = $("#currentCostValue");
 const stepsContainer = $("#stepsContainer");
 const savedTasksList = $("#savedTasksList");
 const taskTeamSelect = $("#taskTeamSelect");
@@ -241,6 +243,10 @@ function handleServerMessage(msg) {
 
         case "tasks_list":
             renderSavedTasks(data.tasks);
+            break;
+
+        case "usage_update":
+            setCurrentCost(data.current_cost_usd, data.worker_id);
             break;
 
         case "report_created":
@@ -541,7 +547,7 @@ function addWorkerLog(message, level = "info", workerId = selectedWorkerId) {
     const container = workerConversationContainer(workerId);
     if (container === logContainer) {
         markConversationActivity();
-        addActivity(message, level, workerId, container, false);
+        addActivity(message, level, workerId, container, !document.hidden);
     } else {
         addActivity(message, level, workerId, container, false);
     }
@@ -915,6 +921,7 @@ function addActivity(message, level = "info", workerId = "", container = logCont
     if (container === logContainer) activeActivityStream?.finish?.();
     const wasFollowing = container === logContainer && shouldFollowConversation();
     const category = activityCategory(message, level);
+    if (category === "usage") return addUsage(message, workerId);
     const group = getActivityGroup(workerId, container, category);
     const entry = document.createElement("div");
     entry.className = `activity-entry activity-${level}`;
@@ -941,6 +948,46 @@ function addActivity(message, level = "info", workerId = "", container = logCont
         if (activeActivityStream === entry.streamDone) activeActivityStream = null;
     });
     return entry;
+}
+
+function workerUsageContainer(workerId) {
+    return workerId && workerId !== selectedWorkerId
+        ? ensureWorkerViewState(workerId).usage
+        : usageContainer;
+}
+
+function setCurrentCost(cost, workerId = selectedWorkerId) {
+    const formatted = `$${Number(cost || 0).toFixed(6)}`;
+    if (!workerId || workerId === selectedWorkerId) {
+        currentCostValue.textContent = formatted;
+        return;
+    }
+    ensureWorkerViewState(workerId).currentCost = formatted;
+}
+
+function addUsage(message, workerId = selectedWorkerId) {
+    const container = workerUsageContainer(workerId);
+    const text = String(message || "").trim();
+    if (!text || /^[━─]+$/.test(text)) return null;
+    container.querySelector(".empty-hint")?.remove();
+    const kind = /(?:Grand Total Cost|Replay verification|AI execution\s*:|^TOTAL\s*:)/i.test(text)
+        ? "total"
+        : /^Status:/i.test(text) ? "response" : "cost";
+    let card = container.lastElementChild;
+    if (kind !== "total" || card?.dataset.usageKind !== kind) {
+        card = document.createElement("article");
+        card.className = `usage-card usage-card-${kind}`;
+        card.dataset.usageKind = kind;
+        const label = document.createElement("strong");
+        label.textContent = kind === "response" ? "Response usage" : kind === "total" ? "Total cost" : "Cost";
+        card.appendChild(label);
+        container.appendChild(card);
+    }
+    const row = document.createElement("p");
+    row.textContent = text;
+    card.appendChild(row);
+    container.scrollTop = container.scrollHeight;
+    return card;
 }
 
 function appendLiveActivityDelta(data, streams, label) {
@@ -980,6 +1027,8 @@ function clearLog() {
     resetConversationRenderQueue();
     stopConversationIdleIndicator();
     logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
+    usageContainer.innerHTML = '<p class="empty-hint">No usage yet</p>';
+    currentCostValue.textContent = "$0.000000";
     if (activeWorkerIds.has(selectedWorkerId)) markConversationActivity();
 }
 
@@ -1158,6 +1207,8 @@ function stopStream() {
 function createWorkerViewState() {
     const conversation = document.createElement("div");
     conversation.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Ready to work on your next task</p></div>';
+    const usage = document.createElement("div");
+    usage.innerHTML = '<p class="empty-hint">No usage yet</p>';
     const steps = document.createElement("div");
     steps.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
     const stateStatusIndicator = document.createElement("span");
@@ -1167,6 +1218,8 @@ function createWorkerViewState() {
     const stateStepCounter = document.createElement("span");
     return {
         conversation,
+        usage,
+        currentCost: "$0.000000",
         steps,
         statusIndicator: stateStatusIndicator,
         statusTextElement: stateStatusText,
@@ -1184,6 +1237,8 @@ function saveSelectedWorkerView() {
     if (!selectedWorkerId) return;
     const state = ensureWorkerViewState(selectedWorkerId);
     state.conversation.replaceChildren(...logContainer.childNodes);
+    state.usage.replaceChildren(...usageContainer.childNodes);
+    state.currentCost = currentCostValue.textContent;
     state.steps.replaceChildren(...stepsContainer.childNodes);
     state.statusIndicator.className = statusIndicator.className;
     state.statusTextElement.textContent = statusText.textContent;
@@ -1194,6 +1249,8 @@ function saveSelectedWorkerView() {
 function restoreSelectedWorkerView() {
     const state = ensureWorkerViewState(selectedWorkerId);
     logContainer.replaceChildren(...state.conversation.childNodes);
+    usageContainer.replaceChildren(...state.usage.childNodes);
+    currentCostValue.textContent = state.currentCost;
     stepsContainer.replaceChildren(...state.steps.childNodes);
     statusIndicator.className = state.statusIndicator.className;
     statusText.textContent = state.statusTextElement.textContent;
@@ -1829,6 +1886,8 @@ function setMachinePanelExpanded(expanded) {
 function resetUI() {
     currentStepCount = 0;
     stepCounter.textContent = "";
+    usageContainer.innerHTML = '<p class="empty-hint">No usage yet</p>';
+    currentCostValue.textContent = "$0.000000";
     stepsContainer.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
 }
 

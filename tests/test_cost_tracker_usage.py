@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from copy import deepcopy
 
@@ -53,6 +54,22 @@ class CostTrackerUsageTests(unittest.TestCase):
         self.assertEqual(details["totals"]["input_tokens"], 120)
         self.assertEqual(details["totals"]["output_tokens"], 15)
         self.assertAlmostEqual(details["totals"]["estimated_cost_usd"], 0.00022)
+
+    def test_current_cost_event_reports_all_phases(self):
+        tracker = CostTracker()
+        tracker.add_replay({"total_cost_usd": 0.1})
+        tracker.add_analysis({"cost_usd": 0.2})
+        tracker.add_execution_tokens(1_000_000, 0, 0.3, 0)
+        events = []
+
+        async def notify(message_type, data):
+            events.append((message_type, data))
+
+        asyncio.run(tracker.emit_current_cost(notify, phase="execution", step_index=2))
+
+        self.assertEqual(events[0][0], "usage_update")
+        self.assertAlmostEqual(events[0][1]["current_cost_usd"], 0.6)
+        self.assertEqual(events[0][1]["step_index"], 2)
 
 
 if __name__ == "__main__":
