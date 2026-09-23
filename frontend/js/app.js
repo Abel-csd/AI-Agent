@@ -59,6 +59,7 @@ let conversationRenderQueue = Promise.resolve();
 let conversationRenderEpoch = 0;
 let activeActivityStream = null;
 let conversationIdleTimer = null;
+let conversationIdleWorkerId = null;
 
 const CONVERSATION_ACTIVITY_TYPES = new Set([
     "status",
@@ -168,7 +169,7 @@ function handleServerMessage(msg) {
     const { type, data } = msg;
 
     if (CONVERSATION_ACTIVITY_TYPES.has(type)) {
-        markConversationActivity();
+        markConversationActivity(data?.worker_id);
     }
 
     switch (type) {
@@ -380,6 +381,7 @@ function handleStepUpdate(data) {
 
 function handleComplete(data) {
     const workerId = data.worker_id || selectedWorkerId;
+    stopConversationIdleIndicator(workerId);
     if (workerId) activeWorkerIds.delete(workerId);
     isRunning = activeWorkerIds.size > 0;
     if (data.success) {
@@ -402,6 +404,9 @@ function handleFinalResult(data) {
 
 function handleError(data) {
     const workerId = data.worker_id || selectedWorkerId;
+    if (data.terminal || (data.code === "RUN_REJECTED" && data.action === "run_task")) {
+        stopConversationIdleIndicator(workerId);
+    }
     addWorkerLog(`❌ Error: ${data.message}`, "error", workerId);
     if (data.terminal) {
         if (workerId) activeWorkerIds.delete(workerId);
@@ -467,25 +472,39 @@ function resetConversationRenderQueue() {
     liveThinkingBlocks.clear();
 }
 
-function removeConversationIdleIndicator() {
-    logContainer.querySelector(".conversation-idle-thinking")?.remove();
+function conversationContainer(workerId) {
+    if (!workerId || workerId === selectedWorkerId) return logContainer;
+    return workerViewStates.get(workerId)?.conversation || null;
 }
 
-function stopConversationIdleIndicator() {
-    if (conversationIdleTimer) {
+function removeConversationIdleIndicator(workerId = selectedWorkerId) {
+    conversationContainer(workerId)?.querySelector(".conversation-idle-thinking")?.remove();
+}
+
+function stopConversationIdleIndicator(workerId = conversationIdleWorkerId || selectedWorkerId) {
+    if (conversationIdleTimer && conversationIdleWorkerId === workerId) {
         clearTimeout(conversationIdleTimer);
         conversationIdleTimer = null;
+        conversationIdleWorkerId = null;
     }
-    removeConversationIdleIndicator();
+    removeConversationIdleIndicator(workerId);
 }
 
-function markConversationActivity() {
-    stopConversationIdleIndicator();
-    if (!selectedWorkerId || !activeWorkerIds.has(selectedWorkerId)) return;
+function markConversationActivity(workerId = selectedWorkerId) {
+    if (!selectedWorkerId || workerId !== selectedWorkerId) return;
+    const targetWorkerId = selectedWorkerId;
+    stopConversationIdleIndicator(targetWorkerId);
+    if (!activeWorkerIds.has(targetWorkerId)) return;
     const epoch = conversationRenderEpoch;
+    conversationIdleWorkerId = targetWorkerId;
     conversationIdleTimer = setTimeout(() => {
         conversationIdleTimer = null;
-        if (!activeWorkerIds.has(selectedWorkerId) || epoch !== conversationRenderEpoch) return;
+        conversationIdleWorkerId = null;
+        if (
+            selectedWorkerId !== targetWorkerId
+            || !activeWorkerIds.has(targetWorkerId)
+            || epoch !== conversationRenderEpoch
+        ) return;
         removeConversationEmptyState();
         const indicator = document.createElement("div");
         indicator.className = "conversation-idle-thinking";
@@ -1101,6 +1120,7 @@ function restoreSelectedWorkerView() {
 function selectWorker(workerId) {
     if (!workerId || workerId === selectedWorkerId) return;
     releaseManualControl();
+    stopConversationIdleIndicator(selectedWorkerId);
     saveSelectedWorkerView();
     resetConversationRenderQueue();
     selectedWorkerId = workerId;
