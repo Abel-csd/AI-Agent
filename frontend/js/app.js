@@ -852,23 +852,50 @@ function renderAssistantOutputDelta(data) {
     if (wasFollowing) followConversation(true);
 }
 
-function getActivityGroup(workerId, container = logContainer) {
+const ACTIVITY_CATEGORY_LABELS = {
+    ai: "AI Response",
+    usage: "Usage",
+    action: "Actions",
+    status: "Status",
+    alert: "Alerts",
+    general: "Activity",
+};
+
+function activityCategory(message, level = "info") {
+    const text = String(message || "").trim();
+    if (
+        /^Status:.*\btokens:/i.test(text)
+        || /(?:cost=|cost:|cost —|running total:|Grand Total Cost|AI execution total cost)/i.test(text)
+        || /^[━─]+$/.test(text)
+    ) return "usage";
+    if (/AI (?:says|thinking|Response)(?::|\s|\()/i.test(text)) return "ai";
+    if (
+        /(?:computer_call|AI decided action|Action verified|Action batch|Post-execution screenshot|Step \d+:)/i.test(text)
+    ) return "action";
+    if (level === "error" || level === "warning" || /Safety check/i.test(text)) return "alert";
+    if (/^(?:📡|🚀|🎉|💔|📦|✅ Test case|Test case run)/u.test(text)) return "status";
+    return "general";
+}
+
+function getActivityGroup(workerId, container = logContainer, category = "general") {
     const key = workerId || "system";
     let group = [...container.querySelectorAll(".activity-group")]
-        .find((item) => item.dataset.workerId === key && item === container.lastElementChild);
+        .find((item) => item.dataset.workerId === key && item.dataset.category === category);
     if (group) {
         group.open = true;
+        container.appendChild(group);
         return group;
     }
 
     container.querySelector(".conversation-empty")?.remove();
     group = document.createElement("details");
-    group.className = "activity-group";
+    group.className = `activity-group activity-group-${category}`;
     group.dataset.workerId = key;
+    group.dataset.category = category;
     group.open = true;
     const summary = document.createElement("summary");
     const title = document.createElement("span");
-    title.textContent = "Activity";
+    title.textContent = ACTIVITY_CATEGORY_LABELS[category];
     const latest = document.createElement("small");
     latest.textContent = workerLabel(workerId) || "System";
     summary.append(title, latest);
@@ -882,7 +909,8 @@ function getActivityGroup(workerId, container = logContainer) {
 function addActivity(message, level = "info", workerId = "", container = logContainer, animate = true) {
     if (container === logContainer) activeActivityStream?.finish?.();
     const wasFollowing = container === logContainer && shouldFollowConversation();
-    const group = getActivityGroup(workerId, container);
+    const category = activityCategory(message, level);
+    const group = getActivityGroup(workerId, container, category);
     const entry = document.createElement("div");
     entry.className = `activity-entry activity-${level}`;
     if (/AI (?:says|thinking):/i.test(String(message))) {
@@ -931,7 +959,9 @@ function clearLiveActivityStreams(workerId) {
     [liveAssistantMessages, liveThinkingBlocks].forEach((streams) => {
         for (const [key, entry] of streams) {
             if (!key.startsWith(prefix)) continue;
+            const group = entry.closest(".activity-group");
             entry.remove();
+            if (group && !group.querySelector(".activity-entry")) group.remove();
             streams.delete(key);
         }
     });

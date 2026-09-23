@@ -741,6 +741,11 @@ textarea:focus {
 .activity-entry.activity-ai-content { font-size: 0.9rem; line-height: 1.5; }
 .activity-entry time { color: var(--text-muted); opacity: 0.65; }
 .activity-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: var(--text-muted); }
+.activity-group-ai { border-left: 3px solid var(--accent-purple); }
+.activity-group-usage { border-left: 3px solid var(--accent-green); }
+.activity-group-action { border-left: 3px solid var(--accent-blue); }
+.activity-group-status { border-left: 3px solid var(--accent-yellow); }
+.activity-group-alert { border-left: 3px solid var(--accent-red); }
 .activity-success .activity-dot { background: var(--accent-green); }
 .activity-error .activity-dot { background: var(--accent-red); }
 .activity-warning .activity-dot { background: var(--accent-yellow); }
