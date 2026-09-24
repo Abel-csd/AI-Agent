@@ -62,20 +62,21 @@ class ReplayVerificationRetryTests(unittest.TestCase):
             "detail": "Click test button",
         }))
         capture_screenshot = AsyncMock(side_effect=["shot-1", "shot-2", "shot-3"])
+        notify = AsyncMock()
         replay = ReplayEngine(
             client=object(),
             model="test-model",
             cost_input_per_m=0,
             cost_output_per_m=0,
             executor=executor,
-            notify_fn=AsyncMock(),
+            notify_fn=notify,
             is_cancelled_fn=lambda: False,
             capture_screenshot=capture_screenshot,
         )
         replay.verify_step_with_ai = AsyncMock(side_effect=[
-            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0, "reply": "NO loading"},
-            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0, "reply": "NO loading"},
-            {"success": True, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0, "reply": "YES ready"},
+            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.1, "reply": "NO loading"},
+            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.2, "reply": "NO loading"},
+            {"success": True, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.3, "reply": "YES ready"},
         ])
         steps = [{
             "replay_index": 1,
@@ -90,12 +91,31 @@ class ReplayVerificationRetryTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(result["total_input_tokens"], 3)
         self.assertEqual(result["total_output_tokens"], 3)
+        self.assertAlmostEqual(result["total_cost_usd"], 0.6)
         self.assertEqual(sleep.await_args_list, [unittest.mock.call(5.0)] * 3)
         self.assertEqual(capture_screenshot.await_count, 3)
         self.assertEqual(
             [call.args[0] for call in replay.verify_step_with_ai.await_args_list],
             ["shot-1", "shot-2", "shot-3"],
         )
+        usage_updates = [
+            call.args[1]["current_cost_usd"]
+            for call in notify.await_args_list
+            if call.args[0] == "usage_update"
+        ]
+        for actual, expected in zip(usage_updates, [0.1, 0.3, 0.6], strict=True):
+            self.assertAlmostEqual(actual, expected)
+        cost_messages = [
+            message
+            for call in notify.await_args_list
+            if call.args[0] == "ai_message"
+            for message in call.args[1]["messages"]
+            if "Verification attempt" in message and "cost" in message
+        ]
+        self.assertEqual(len(cost_messages), 3)
+        self.assertIn("attempt 1/3", cost_messages[0])
+        self.assertIn("attempt 2/3", cost_messages[1])
+        self.assertIn("attempt 3/3", cost_messages[2])
 
     def test_uses_custom_attempts_and_delay(self):
         executor = SimpleNamespace(execute=AsyncMock(return_value={

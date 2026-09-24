@@ -340,21 +340,30 @@ class ReplayEngine:
                     f"success={verify['success']} reply='{verify['reply']}' {cost_msg}"
                 )
 
+                verdict_icon = "✅" if verify["success"] else "❌"
+                await self._notify("ai_message", {"messages": [
+                    f"{verdict_icon} Replay {replay_index} verification attempt "
+                    f"{attempt}/{self.verification_attempts}: {verify['reply']}",
+                    f"💰 Verification attempt {attempt}/{self.verification_attempts} cost — {cost_msg}",
+                ]})
+                await self._notify("usage_update", {
+                    "current_cost_usd": total_cost_usd,
+                    "phase": "replay",
+                    "replay_index": replay_index,
+                    "verification_attempt": attempt,
+                    "verification_attempts": self.verification_attempts,
+                })
+
                 if verify["success"]:
                     break
 
             if verify["success"]:
                 completed_steps.append(step)
-                await self._notify("ai_message", {"messages": [
-                    f"✅ AI confirmed replay {replay_index} succeeded: {verify['reply']}",
-                    f"💰 Step cost — {cost_msg}",
-                ]})
             else:
                 await self._notify("ai_message", {"messages": [
-                    f"❌ AI determined replay {replay_index} did not succeed.",
+                    f"❌ AI determined replay {replay_index} did not succeed after "
+                    f"{self.verification_attempts} verification attempts.",
                     f"   Action: {result['detail']}",
-                    f"   AI reply: {verify['reply']}",
-                    f"💰 Step cost — {cost_msg}",
                 ]})
                 await self._notify("status", {"status": "replay_failed", "step_index": replay_index})
                 return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
