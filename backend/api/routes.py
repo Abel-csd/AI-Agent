@@ -49,20 +49,18 @@ async def get_webrtc_config():
 
 @router.get("/api/workers/{worker_id}/frame")
 async def get_worker_frame(worker_id: str):
-    """Return a cached JPEG frame or capture an initial PNG on demand."""
+    """Return a cached JPEG frame or capture an initial JPEG on demand."""
     frame = await worker_registry.get_frame(worker_id)
-    media_type = "image/jpeg"
     if frame is None:
         try:
-            response = await worker_registry.request(worker_id, "capture", timeout=5.0)
-            screenshot = response.get("screenshot")
-            if not isinstance(screenshot, str) or not screenshot:
+            response = await worker_registry.request(worker_id, "capture_preview", timeout=5.0)
+            preview = response.get("jpeg_base64")
+            if not isinstance(preview, str) or not preview:
                 raise ValueError("Worker returned no screenshot")
-            frame = base64.b64decode(screenshot, validate=True)
-            media_type = "image/png"
+            frame = base64.b64decode(preview, validate=True)
         except (LookupError, TimeoutError, RuntimeError, ValueError, TypeError, binascii.Error) as exc:
             raise HTTPException(status_code=404, detail="Worker screen is not available") from exc
-    return Response(content=frame, media_type=media_type, headers={"Cache-Control": "no-store"})
+    return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/tasks")

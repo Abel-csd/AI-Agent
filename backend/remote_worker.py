@@ -67,6 +67,16 @@ class DesktopWorker:
                 "error": error,
             }))
 
+    async def _send_preview_frame(self, websocket) -> None:
+        frame = await asyncio.to_thread(capture_jpeg_sync, 60)
+        if frame is None:
+            return
+        async with self._send_lock:
+            await websocket.send(json.dumps({
+                "type": "frame",
+                "jpeg_base64": base64.b64encode(frame).decode("ascii"),
+            }))
+
     def _dispatch_command(self, websocket, message: dict) -> asyncio.Task:
         task = asyncio.create_task(self._handle_command(websocket, message))
         self._command_tasks.add(task)
@@ -88,6 +98,15 @@ class DesktopWorker:
                     int(payload.get("display_height", self.display_height)),
                 )
                 await self._respond(websocket, request_id, True, {"screenshot": screenshot})
+            elif command == "capture_preview":
+                frame = await asyncio.to_thread(capture_jpeg_sync, 60)
+                await self._respond(
+                    websocket,
+                    request_id,
+                    frame is not None,
+                    {"jpeg_base64": base64.b64encode(frame).decode("ascii")} if frame else None,
+                    "Desktop capture failed" if frame is None else "",
+                )
             elif command == "stop":
                 await self._respond(websocket, request_id, True)
             elif command == "webrtc_offer":
@@ -156,6 +175,9 @@ class DesktopWorker:
                                     self.worker_name,
                                     self.worker_id,
                                 )
+                                preview_task = asyncio.create_task(self._send_preview_frame(websocket))
+                                self._command_tasks.add(preview_task)
+                                preview_task.add_done_callback(self._command_tasks.discard)
                             elif message.get("type") == "command":
                                 self._dispatch_command(websocket, message)
                     finally:

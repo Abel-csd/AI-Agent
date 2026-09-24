@@ -24,22 +24,22 @@ class WorkerFrameRouteTests(unittest.TestCase):
         self.assertEqual(response.headers["content-type"], "image/jpeg")
         request.assert_not_awaited()
 
-    def test_captures_png_when_no_cached_frame_exists(self):
-        png = b"\x89PNG\r\n\x1a\npreview"
+    def test_captures_jpeg_when_no_cached_frame_exists(self):
+        jpeg = b"\xff\xd8\xffpreview"
         with patch(
             "backend.api.routes.worker_registry.get_frame",
             new=AsyncMock(return_value=None),
         ), patch(
             "backend.api.routes.worker_registry.request",
-            new=AsyncMock(return_value={"screenshot": base64.b64encode(png).decode("ascii")}),
+            new=AsyncMock(return_value={"jpeg_base64": base64.b64encode(jpeg).decode("ascii")}),
         ) as request:
             with TestClient(app) as client:
                 response = client.get("/api/workers/machine-a/frame")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, png)
-        self.assertEqual(response.headers["content-type"], "image/png")
-        request.assert_awaited_once_with("machine-a", "capture", timeout=5.0)
+        self.assertEqual(response.content, jpeg)
+        self.assertEqual(response.headers["content-type"], "image/jpeg")
+        request.assert_awaited_once_with("machine-a", "capture_preview", timeout=5.0)
 
 
 if __name__ == "__main__":
