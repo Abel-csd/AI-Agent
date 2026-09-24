@@ -231,7 +231,7 @@ class ReplayEngine:
                 result = None
                 action_details = []
                 contains_verifiable_action = False
-                for raw_action in batch_actions:
+                for action_index, raw_action in enumerate(batch_actions):
                     action = SimpleNamespace(**raw_action)
                     action_details.append(describe_action(action))
                     contains_verifiable_action = contains_verifiable_action or raw_action.get("type") != "wait"
@@ -239,8 +239,8 @@ class ReplayEngine:
                     if not action_result["success"]:
                         result = action_result
                         break
-                    if raw_action.get("type") != "wait":
-                        await asyncio.sleep(0.5)
+                    if raw_action.get("type") != "wait" and action_index < len(batch_actions) - 1:
+                        await asyncio.sleep(self.verification_delay_seconds)
                 if result is None:
                     result = {
                         "success": bool(batch_actions),

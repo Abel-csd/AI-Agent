@@ -7,6 +7,54 @@ from backend.agent.replay import ReplayEngine
 
 
 class ReplayVerificationRetryTests(unittest.TestCase):
+    def test_uses_replay_delay_between_batch_actions(self):
+        executor = SimpleNamespace(execute=AsyncMock(return_value={
+            "success": True,
+            "action_type": "click",
+            "detail": "Click test button",
+        }))
+        replay = ReplayEngine(
+            client=object(),
+            model="test-model",
+            cost_input_per_m=0,
+            cost_output_per_m=0,
+            executor=executor,
+            notify_fn=AsyncMock(),
+            is_cancelled_fn=lambda: False,
+            capture_screenshot=AsyncMock(return_value="shot-1"),
+            verification_attempts=1,
+            verification_delay_seconds=0.25,
+        )
+        replay.verify_step_with_ai = AsyncMock(return_value={
+            "success": True,
+            "input_tokens": 1,
+            "output_tokens": 1,
+            "cost_usd": 0,
+            "reply": "YES ready",
+        })
+        steps = [{
+            "replay_index": 1,
+            "action_type": "batch",
+            "action_raw": {
+                "type": "batch",
+                "actions": [
+                    {"type": "click", "x": 10, "y": 20},
+                    {"type": "click", "x": 30, "y": 40},
+                ],
+            },
+            "reason": "Open and confirm",
+        }]
+
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()) as sleep:
+            result = asyncio.run(replay.replay_steps(steps))
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(executor.execute.await_count, 2)
+        self.assertEqual(
+            sleep.await_args_list,
+            [unittest.mock.call(0.25), unittest.mock.call(0.25)],
+        )
+
     def test_retries_verification_with_fresh_screenshot_after_five_seconds(self):
         executor = SimpleNamespace(execute=AsyncMock(return_value={
             "success": True,
