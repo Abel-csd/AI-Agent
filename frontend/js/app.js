@@ -1381,7 +1381,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
             <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) || worker.status === "running" ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free"}</small></header>
-            <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline></video>
+            <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline hidden></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
     screenWorkers.forEach((worker) => {
@@ -1445,19 +1445,20 @@ async function startWebRTCStream(workerId) {
         const video = machineScreenGrid.querySelector(`video[data-worker-id="${CSS.escape(workerId)}"]`);
         const image = machineScreenGrid.querySelector(`img[data-worker-id="${CSS.escape(workerId)}"]`);
         if (!video) return;
-        video.srcObject = event.streams[0] || new MediaStream([event.track]);
-        video.hidden = false;
-        if (image) image.hidden = true;
         const markFrameReceived = () => {
-            if (peer !== remotePeerConnection) return;
+            if (peer !== remotePeerConnection || workerId !== selectedWorkerId) return;
             clearTimeout(remotePeerTimeout);
             remotePeerTimeout = null;
+            video.hidden = false;
+            if (image) image.hidden = true;
             armRemoteFrameWatchdog(workerId, video);
         };
         video.addEventListener("loadeddata", markFrameReceived, { once: true });
+        video.srcObject = event.streams[0] || new MediaStream([event.track]);
         event.track.addEventListener("ended", () => scheduleStreamRecovery(workerId, 0), { once: true });
         event.track.addEventListener("mute", () => scheduleStreamRecovery(workerId, 1500));
         if ("requestVideoFrameCallback" in video) {
+            video.requestVideoFrameCallback(markFrameReceived);
             const watchFrames = () => {
                 if (peer !== remotePeerConnection || workerId !== selectedWorkerId || !video.isConnected) return;
                 armRemoteFrameWatchdog(workerId, video);
