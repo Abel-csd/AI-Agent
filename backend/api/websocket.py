@@ -37,9 +37,9 @@ def _normalise_manual_action(value: object) -> dict:
 
     if action_type == "click":
         button = str(value.get("button", "left"))
-        return {"type": "click", "x": coordinate("x"), "y": coordinate("y"), "button": button if button in {"left", "right", "middle"} else "left"}
+        return {"type": "click", "x": coordinate("x"), "y": coordinate("y"), "button": button if button in {"left", "right", "middle"} else "left", "_manual": True}
     if action_type == "double_click":
-        return {"type": "double_click", "x": coordinate("x"), "y": coordinate("y")}
+        return {"type": "double_click", "x": coordinate("x"), "y": coordinate("y"), "_manual": True}
     if action_type == "move":
         return {"type": "move", "x": coordinate("x"), "y": coordinate("y"), "_manual": True}
     if action_type == "drag":
@@ -49,6 +49,7 @@ def _normalise_manual_action(value: object) -> dict:
             "start_y": coordinate("start_y"),
             "end_x": coordinate("end_x"),
             "end_y": coordinate("end_y"),
+            "_manual": True,
         }
     if action_type == "scroll":
         return {

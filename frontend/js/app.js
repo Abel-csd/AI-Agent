@@ -1695,17 +1695,20 @@ function remotePoint(image, clientX, clientY) {
     const worker = workers.find((item) => item.worker_id === selectedWorkerId);
     if (!worker) return null;
     const rect = image.getBoundingClientRect();
-    const sourceWidth = worker.display_width;
-    const sourceHeight = worker.display_height;
-    const scale = Math.min(rect.width / sourceWidth, rect.height / sourceHeight);
-    const renderedWidth = sourceWidth * scale;
-    const renderedHeight = sourceHeight * scale;
+    const targetWidth = worker.display_width;
+    const targetHeight = worker.display_height;
+    const mediaWidth = image.videoWidth || image.naturalWidth || targetWidth;
+    const mediaHeight = image.videoHeight || image.naturalHeight || targetHeight;
+    if (!rect.width || !rect.height || !mediaWidth || !mediaHeight || !targetWidth || !targetHeight) return null;
+    const scale = Math.min(rect.width / mediaWidth, rect.height / mediaHeight);
+    const renderedWidth = mediaWidth * scale;
+    const renderedHeight = mediaHeight * scale;
     const left = rect.left + (rect.width - renderedWidth) / 2;
     const top = rect.top + (rect.height - renderedHeight) / 2;
     if (clientX < left || clientX > left + renderedWidth || clientY < top || clientY > top + renderedHeight) return null;
     return {
-        x: Math.max(0, Math.min(sourceWidth - 1, Math.round((clientX - left) / scale))),
-        y: Math.max(0, Math.min(sourceHeight - 1, Math.round((clientY - top) / scale))),
+        x: Math.max(0, Math.min(targetWidth - 1, Math.round((clientX - left) / renderedWidth * (targetWidth - 1)))),
+        y: Math.max(0, Math.min(targetHeight - 1, Math.round((clientY - top) / renderedHeight * (targetHeight - 1)))),
     };
 }
 

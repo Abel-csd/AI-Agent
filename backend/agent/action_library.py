@@ -157,7 +157,7 @@ class ActionExecutor:
         self.monitor_width = monitor_width or display_width
         self.monitor_height = monitor_height or display_height
 
-    def _to_screen_coords(self, x: int, y: int) -> tuple[int, int]:
+    def _to_screen_coords(self, x: int, y: int, safe_margin: int = 0) -> tuple[int, int]:
         """
         Convert model-returned coordinates (display_width x display_height space)
         to actual screen coordinates (primary monitor offset + scaling).
@@ -168,9 +168,17 @@ class ActionExecutor:
         # Add primary monitor offset
         screen_x = self.monitor_left + actual_x
         screen_y = self.monitor_top + actual_y
-        # Clamp to primary monitor bounds
-        screen_x = max(self.monitor_left, min(screen_x, self.monitor_left + self.monitor_width - 1))
-        screen_y = max(self.monitor_top, min(screen_y, self.monitor_top + self.monitor_height - 1))
+        # Manual control stays one physical pixel away from PyAutoGUI's fail-safe corners.
+        margin_x = min(max(0, safe_margin), max(0, (self.monitor_width - 1) // 2))
+        margin_y = min(max(0, safe_margin), max(0, (self.monitor_height - 1) // 2))
+        screen_x = max(
+            self.monitor_left + margin_x,
+            min(screen_x, self.monitor_left + self.monitor_width - 1 - margin_x),
+        )
+        screen_y = max(
+            self.monitor_top + margin_y,
+            min(screen_y, self.monitor_top + self.monitor_height - 1 - margin_y),
+        )
         return screen_x, screen_y
 
     async def execute(self, action) -> dict:
@@ -208,14 +216,16 @@ class ActionExecutor:
 
     def _handle_click(self, action) -> str:
         button = getattr(action, "button", "left")
-        x, y = self._to_screen_coords(action.x, action.y)
+        margin = 1 if getattr(action, "_manual", False) else 0
+        x, y = self._to_screen_coords(action.x, action.y, safe_margin=margin)
         btn = {"left": "left", "right": "right", "middle": "middle"}.get(button, "left")
         pyautogui.click(x, y, button=btn)
         time.sleep(0.3)
         return f"Click ({action.x}, {action.y})→screen({x}, {y}), button={btn}"
 
     def _handle_double_click(self, action) -> str:
-        x, y = self._to_screen_coords(action.x, action.y)
+        margin = 1 if getattr(action, "_manual", False) else 0
+        x, y = self._to_screen_coords(action.x, action.y, safe_margin=margin)
         pyautogui.doubleClick(x, y)
         time.sleep(0.3)
         return f"Double-click ({action.x}, {action.y})→screen({x}, {y})"
@@ -241,7 +251,8 @@ class ActionExecutor:
             points = [(sx, sy), (ex, ey)]
 
         # Convert all points to screen coordinates
-        screen_points = [self._to_screen_coords(x, y) for x, y in points]
+        margin = 1 if getattr(action, "_manual", False) else 0
+        screen_points = [self._to_screen_coords(x, y, safe_margin=margin) for x, y in points]
 
         # Execute drag along the path
         pyautogui.moveTo(*screen_points[0], duration=0.2)
@@ -269,8 +280,9 @@ class ActionExecutor:
         return f"Keypress {keys}"
 
     def _handle_move(self, action) -> str:
-        x, y = self._to_screen_coords(action.x, action.y)
-        if getattr(action, "_manual", False):
+        manual = getattr(action, "_manual", False)
+        x, y = self._to_screen_coords(action.x, action.y, safe_margin=1 if manual else 0)
+        if manual:
             pyautogui.moveTo(x, y, duration=0, _pause=False)
         else:
             pyautogui.moveTo(x, y, duration=0.2)
@@ -279,8 +291,8 @@ class ActionExecutor:
     def _handle_scroll(self, action) -> str:
         scroll_x = getattr(action, "scroll_x", 0)
         scroll_y = getattr(action, "scroll_y", 0)
-        x, y = self._to_screen_coords(action.x, action.y)
         manual = getattr(action, "_manual", False)
+        x, y = self._to_screen_coords(action.x, action.y, safe_margin=1 if manual else 0)
 
         # Move mouse to the specified position first
         pyautogui.moveTo(x, y, duration=0 if manual else 0.1, _pause=not manual)
