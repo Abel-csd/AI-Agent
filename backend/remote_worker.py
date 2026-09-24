@@ -43,8 +43,6 @@ class DesktopWorker:
         self.display_width = int(os.environ.get("DISPLAY_WIDTH", "1920"))
         self.display_height = int(os.environ.get("DISPLAY_HEIGHT", "1080"))
         self.webrtc = WorkerWebRTCManager(self.display_width, self.display_height, fps=8)
-        self._jpeg_viewers: set[str] = set()
-        self._frame_task: asyncio.Task | None = None
         self._command_tasks: set[asyncio.Task] = set()
         self._send_lock = asyncio.Lock()
         monitor = get_primary_monitor_info()
@@ -109,37 +107,11 @@ class DesktopWorker:
             elif command == "webrtc_close":
                 await self.webrtc.close(str(payload.get("peer_id", "")))
                 await self._respond(websocket, request_id, True)
-            elif command == "jpeg_start":
-                self._jpeg_viewers.add(str(payload.get("peer_id", "legacy")))
-                if self._frame_task is None or self._frame_task.done():
-                    self._frame_task = asyncio.create_task(self._stream_frames(websocket))
-                await self._respond(websocket, request_id, True)
-            elif command == "jpeg_stop":
-                self._jpeg_viewers.discard(str(payload.get("peer_id", "legacy")))
-                if not self._jpeg_viewers and self._frame_task:
-                    self._frame_task.cancel()
-                    await asyncio.gather(self._frame_task, return_exceptions=True)
-                    self._frame_task = None
-                await self._respond(websocket, request_id, True)
             else:
                 await self._respond(websocket, request_id, False, error=f"Unknown command: {command}")
         except Exception as exc:
             logger.exception("Worker command failed")
             await self._respond(websocket, request_id, False, error=str(exc))
-
-    async def _stream_frames(self, websocket) -> None:
-        while self._jpeg_viewers:
-            frame = await asyncio.to_thread(capture_jpeg_sync, 60)
-            if frame is None:
-                logger.warning("Desktop capture failed; retrying JPEG fallback")
-                await asyncio.sleep(0.5)
-                continue
-            async with self._send_lock:
-                await websocket.send(json.dumps({
-                    "type": "frame",
-                    "jpeg_base64": base64.b64encode(frame).decode("ascii"),
-                }))
-            await asyncio.sleep(0.12)
 
     async def run(self) -> None:
         if not self.controller_url or not self.token:
@@ -173,11 +145,6 @@ class DesktopWorker:
                             task.cancel()
                         if command_tasks:
                             await asyncio.gather(*command_tasks, return_exceptions=True)
-                        self._jpeg_viewers.clear()
-                        if self._frame_task:
-                            self._frame_task.cancel()
-                            await asyncio.gather(self._frame_task, return_exceptions=True)
-                            self._frame_task = None
                         await self.webrtc.close_all()
             except Exception as exc:
                 if getattr(exc, "code", None) == 4009:

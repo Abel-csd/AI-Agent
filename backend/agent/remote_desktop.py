@@ -1,7 +1,6 @@
 """Remote desktop worker registry and desktop-session adapter for the controller."""
 
 import asyncio
-import base64
 import json
 import logging
 from dataclasses import dataclass, field
@@ -24,7 +23,6 @@ class RemoteWorker:
     capabilities: list[str] = field(default_factory=list)
     connected_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     last_seen_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
-    latest_frame: bytes | None = None
     pending: dict[str, asyncio.Future] = field(default_factory=dict)
 
     def summary(self) -> dict:
@@ -101,11 +99,6 @@ class RemoteWorkerRegistry:
                 summaries.append(summary)
             return summaries
 
-    async def get_frame(self, worker_id: str) -> bytes | None:
-        async with self._lock:
-            worker = self._workers.get(worker_id)
-            return worker.latest_frame if worker else None
-
     async def acquire_control(self, worker_id: str, owner_id: str) -> bool:
         """Exclusively lease one online worker to a browser controller."""
         async with self._lock:
@@ -142,13 +135,6 @@ class RemoteWorkerRegistry:
                 return
         worker.last_seen_at = datetime.now(timezone.utc).isoformat()
         message_type = message.get("type")
-        if message_type == "frame":
-            frame = message.get("jpeg_base64", "")
-            try:
-                worker.latest_frame = base64.b64decode(frame)
-            except (ValueError, TypeError):
-                logger.warning("Worker %s sent invalid frame", worker_id)
-            return
         if message_type == "response":
             request_id = message.get("request_id")
             future = worker.pending.pop(request_id, None)

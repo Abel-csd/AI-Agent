@@ -49,7 +49,7 @@ async def get_webrtc_config():
 
 @router.get("/api/workers/{worker_id}/frame")
 async def get_worker_frame(worker_id: str):
-    """Capture a fresh JPEG, falling back to the latest cached frame on failure."""
+    """Capture and return a fresh JPEG from the requested worker."""
     try:
         response = await worker_registry.request(worker_id, "capture_preview", timeout=5.0)
         preview = response.get("jpeg_base64")
@@ -57,9 +57,7 @@ async def get_worker_frame(worker_id: str):
             raise ValueError("Worker returned no screenshot")
         frame = base64.b64decode(preview, validate=True)
     except (LookupError, TimeoutError, RuntimeError, ValueError, TypeError, binascii.Error) as exc:
-        frame = await worker_registry.get_frame(worker_id)
-        if frame is None:
-            raise HTTPException(status_code=404, detail="Worker screen is not available") from exc
+        raise HTTPException(status_code=404, detail="Worker screen is not available") from exc
     return Response(content=frame, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 

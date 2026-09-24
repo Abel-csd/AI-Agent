@@ -193,11 +193,10 @@ async def websocket_endpoint(ws: WebSocket):
         if not worker_id:
             return
         worker_peer_id = f"{controller_id}:{peer_id}"
-        for command in ("webrtc_close", "jpeg_stop"):
-            try:
-                await worker_registry.request(worker_id, command, {"peer_id": worker_peer_id}, timeout=3.0)
-            except Exception:
-                pass
+        try:
+            await worker_registry.request(worker_id, "webrtc_close", {"peer_id": worker_peer_id}, timeout=3.0)
+        except Exception:
+            pass
 
     async def start_media_peer(worker_id: str, peer_id: str, offer: dict) -> None:
         for existing_peer_id in list(media_peers):
@@ -230,9 +229,6 @@ async def websocket_endpoint(ws: WebSocket):
                 }, timeout=3.0)
             except Exception:
                 pass
-            await worker_registry.request(worker_id, "jpeg_start", {
-                "peer_id": f"{controller_id}:{peer_id}",
-            }, timeout=5.0)
             media_peers[peer_id] = worker_id
             await controller_event_hub.send(ws, {"type": "frame_fallback_ready", "data": {"worker_id": worker_id, "peer_id": peer_id}})
         except Exception as exc:
