@@ -54,6 +54,8 @@ class ComputerUseAgent:
         on_status: Optional[Callable[[dict], Awaitable[None]]] = None,
         mode: str = None,
         desktop_session=None,
+        replay_verification_attempts: int = 3,
+        replay_verification_delay_seconds: float = 5.0,
     ):
         """
         Parameters
@@ -90,6 +92,8 @@ class ComputerUseAgent:
             notify_fn=self._notify,
             is_cancelled_fn=lambda: self._cancelled,
             capture_screenshot=self._capture_screenshot,
+            verification_attempts=replay_verification_attempts,
+            verification_delay_seconds=replay_verification_delay_seconds,
         )
         if self._monitor_info:
             logger.info(

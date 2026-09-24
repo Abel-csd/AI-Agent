@@ -23,6 +23,11 @@ from backend.agent.cost_tracker import CostTracker
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_REPLAY_VERIFICATION_ATTEMPTS = 3
+DEFAULT_REPLAY_VERIFICATION_DELAY_SECONDS = 5.0
+MAX_REPLAY_VERIFICATION_ATTEMPTS = 10
+MAX_REPLAY_VERIFICATION_DELAY_SECONDS = 60.0
+
 
 def _step_reason(step: dict) -> str:
     reason = step.get("reason", "")
@@ -48,6 +53,8 @@ class ReplayEngine:
         notify_fn: Callable[[str, dict], Awaitable[None]],
         is_cancelled_fn: Callable[[], bool],
         capture_screenshot: Callable[[int, int], Awaitable[str]] = take_screenshot,
+        verification_attempts: int = DEFAULT_REPLAY_VERIFICATION_ATTEMPTS,
+        verification_delay_seconds: float = DEFAULT_REPLAY_VERIFICATION_DELAY_SECONDS,
     ):
         """
         Parameters
@@ -67,6 +74,20 @@ class ReplayEngine:
         self._notify = notify_fn
         self._is_cancelled = is_cancelled_fn
         self._capture_screenshot = capture_screenshot
+        try:
+            self.verification_attempts = max(
+                1,
+                min(MAX_REPLAY_VERIFICATION_ATTEMPTS, int(verification_attempts)),
+            )
+        except (TypeError, ValueError):
+            self.verification_attempts = DEFAULT_REPLAY_VERIFICATION_ATTEMPTS
+        try:
+            self.verification_delay_seconds = max(
+                0.0,
+                min(MAX_REPLAY_VERIFICATION_DELAY_SECONDS, float(verification_delay_seconds)),
+            )
+        except (TypeError, ValueError):
+            self.verification_delay_seconds = DEFAULT_REPLAY_VERIFICATION_DELAY_SECONDS
 
     # ──────────── Cache lookup ────────────
 
@@ -230,7 +251,7 @@ class ReplayEngine:
                 action = SimpleNamespace(**raw)
                 result = await self.executor.execute(action)
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(self.verification_delay_seconds)
             screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
             last_screenshot_b64 = screenshot_b64
 
@@ -272,35 +293,55 @@ class ReplayEngine:
                 f"🔍 Verifying replay {replay_index}/{len(steps)}: [{result['action_type']}] {result['detail']}",
             ]})
 
-            verify = await self.verify_step_with_ai(
-                screenshot_b64,
-                action_detail=result["detail"],
-                reason=reason,
-            )
+            verify = None
+            cost_msg = ""
+            for attempt in range(1, self.verification_attempts + 1):
+                if attempt > 1:
+                    await self._notify("ai_message", {"messages": [
+                        f"Replay {replay_index} verification returned NO; waiting "
+                        f"{self.verification_delay_seconds:g}s before attempt "
+                        f"{attempt}/{self.verification_attempts}.",
+                    ]})
+                    await asyncio.sleep(self.verification_delay_seconds)
+                    screenshot_b64 = await self._capture_screenshot(
+                        settings.DISPLAY_WIDTH,
+                        settings.DISPLAY_HEIGHT,
+                    )
+                    last_screenshot_b64 = screenshot_b64
 
-            # Check cancellation immediately after the (potentially slow) AI verify call
-            if self._is_cancelled():
-                await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
-                return {"ok": False, "failed_at": i + 1, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
-                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
+                verify = await self.verify_step_with_ai(
+                    screenshot_b64,
+                    action_detail=result["detail"],
+                    reason=reason,
+                )
 
-            inp = verify["input_tokens"]
-            out = verify["output_tokens"]
-            cost = verify["cost_usd"]
-            total_input_tokens += inp
-            total_output_tokens += out
-            total_cost_usd += cost
+                # Check cancellation immediately after the (potentially slow) AI verify call
+                if self._is_cancelled():
+                    await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+                    return {"ok": False, "failed_at": i + 1, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
+                            "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
-            cost_msg = (
-                f"tokens: input={inp} output={out} "
-                f"cost=${cost:.6f}  "
-                f"[running total: input={total_input_tokens} output={total_output_tokens} total=${total_cost_usd:.6f}]"
-            )
+                inp = verify["input_tokens"]
+                out = verify["output_tokens"]
+                cost = verify["cost_usd"]
+                total_input_tokens += inp
+                total_output_tokens += out
+                total_cost_usd += cost
 
-            logger.info(
-                f"[Replay] Step {replay_index} AI verification: success={verify['success']} "
-                f"reply='{verify['reply']}' {cost_msg}"
-            )
+                cost_msg = (
+                    f"tokens: input={inp} output={out} "
+                    f"cost=${cost:.6f}  "
+                    f"[running total: input={total_input_tokens} output={total_output_tokens} total=${total_cost_usd:.6f}]"
+                )
+
+                logger.info(
+                    f"[Replay] Step {replay_index} AI verification "
+                    f"attempt {attempt}/{self.verification_attempts}: "
+                    f"success={verify['success']} reply='{verify['reply']}' {cost_msg}"
+                )
+
+                if verify["success"]:
+                    break
 
             if verify["success"]:
                 completed_steps.append(step)

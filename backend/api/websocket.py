@@ -551,7 +551,13 @@ async def websocket_endpoint(ws: WebSocket):
                 agents_to_start = []
                 for worker_id in target_worker_ids:
                     desktop_session = None if worker_id == "local" else RemoteDesktopSession(worker_registry, worker_id)
-                    agent = ComputerUseAgent(on_status=lambda _payload: asyncio.sleep(0), mode=msg.get("mode"), desktop_session=desktop_session)
+                    agent = ComputerUseAgent(
+                        on_status=lambda _payload: asyncio.sleep(0),
+                        mode=msg.get("mode"),
+                        desktop_session=desktop_session,
+                        replay_verification_attempts=msg.get("replay_verification_attempts", 3),
+                        replay_verification_delay_seconds=msg.get("replay_verification_delay_seconds", 5.0),
+                    )
                     current_agents[worker_id] = agent
                     agents_to_start.append((worker_id, agent))
                 await controller_event_hub.send(ws, {"type": "parallel_task_started", "data": {"worker_ids": target_worker_ids}})

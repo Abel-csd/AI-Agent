@@ -2041,6 +2041,15 @@ function startTask() {
     setStatus("running", "Submitting task...");
     addWorkerLog(`🚀 Submit task: ${task}`, "info", targetWorkerId);
 
+    const replayAttemptsValue = parseInt(document.getElementById("replayAttempts").value, 10);
+    const replayDelayValue = parseFloat(document.getElementById("replayDelay").value);
+    const replayAttempts = Number.isFinite(replayAttemptsValue)
+        ? Math.min(10, Math.max(1, replayAttemptsValue))
+        : 3;
+    const replayDelaySeconds = Number.isFinite(replayDelayValue)
+        ? Math.min(60, Math.max(0, replayDelayValue))
+        : 5;
+
     ws.send(
         JSON.stringify({
             action: "run_task",
@@ -2049,6 +2058,8 @@ function startTask() {
             max_iterations: parseInt(maxIterations.value) || 30,
             mode: currentMode,
             target_worker_ids: targetWorkerIds,
+            replay_verification_attempts: replayAttempts,
+            replay_verification_delay_seconds: replayDelaySeconds,
         })
     );
 }
