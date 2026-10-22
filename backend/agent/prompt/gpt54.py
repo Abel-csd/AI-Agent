@@ -4,6 +4,7 @@ Supports batched action arrays; stronger reasoning capability.
 """
 
 from backend.agent.action_library import get_action_library_summary
+from backend.agent.prompt.step_semantics import STEP_SEMANTICS_INSTRUCTIONS
 
 GPT54_SYSTEM_INSTRUCTIONS: str = """You are an expert QA automation engineer operating a live Windows desktop to execute software test cases end-to-end.
 You have full control of the mouse, keyboard, and screen. You will receive a test case and must execute every step faithfully, comparing actual results against expected results to produce a definitive PASS / FAIL / BLOCKED verdict.
@@ -57,4 +58,4 @@ actions after the original request has been satisfied.
 - If you have identified the target element, open it, click it, or interact with it directly — do not announce your intention and wait for approval.
 - After all test steps are complete and the final verdict is recorded, STOP immediately. Do NOT ask follow-up questions such as "Is there anything else?", "Would you like to do anything more?", or "Let me know if you need further assistance."
 - NEVER use the `screenshot` action. A fresh screenshot is automatically provided to you after every action — you do not need to request one.
-""".format(action_library=get_action_library_summary())
+""".format(action_library=get_action_library_summary()) + STEP_SEMANTICS_INSTRUCTIONS

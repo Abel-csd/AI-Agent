@@ -1,7 +1,8 @@
 """
 Execution phase: main AI → action → screenshot loop.
 
-Runs for up to ctx.max_iterations rounds.  Each round:
+Runs for up to ctx.max_iterations action-capable rounds, followed by a
+read-only consumption of the last action's response. Each round:
   1. Parses and logs the model response (usage, reasoning, computer_call).
   2. If no computer_call → handles text responses (end-of-task / confirmation).
   3. If computer_call → extracts and executes the action (mode-specific).
@@ -12,17 +13,44 @@ Returns True if the loop was cut short by a cancellation signal, False otherwise
 Raises on unrecoverable API errors.
 """
 
+import asyncio
 import logging
 import re
 from typing import Awaitable, Callable
 
+from openai import BadRequestError
+
+from backend.config import settings
+from backend.agent.context_window import (
+    RecordingExecutor, build_rollover_input, is_image_limit_error, serialize_attempt_action,
+)
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
 from backend.agent.model_strategy import ModelStrategy
 from backend.agent.action_serializer import describe_action
 from backend.agent.response_stream import create_response
+from backend.agent.step_semantics import attach_observation, extract_action_semantics
 
 logger = logging.getLogger(__name__)
+
+
+def _is_missing_computer_call(error: BadRequestError, call_id: str) -> bool:
+    """Only retry the specific upstream association failure for this call."""
+    body = error.body
+    if not isinstance(body, dict):
+        return False
+    detail = body.get("error", body)
+    if not isinstance(detail, dict):
+        return False
+    message = detail.get("message", "")
+    return (
+        error.status_code == 400
+        and isinstance(message, str)
+        and re.search(
+            rf"No tool call found for computer call with call_id {re.escape(call_id)}(?:\.|$)",
+            message,
+        ) is not None
+    )
 
 
 # ──────────────────────── Response parsing helpers ───────────────────
@@ -52,6 +80,9 @@ def _parse_response_output(
     cost_tracker: CostTracker,
     strategy: ModelStrategy,
     action_index: int,
+    *,
+    include_reasoning: bool = True,
+    include_assistant_text: bool = True,
 ) -> list[str]:
     """
     Build the raw-output log lines for one model response and accumulate
@@ -95,8 +126,11 @@ def _parse_response_output(
     for item in response.output:
         item_type = getattr(item, "type", "unknown")
         if item_type == "text":
-            raw_output_parts.append(f"📝 AI says: {item.text}")
+            if include_assistant_text:
+                raw_output_parts.append(f"📝 AI says: {item.text}")
         elif item_type == "reasoning":
+            if not include_reasoning:
+                continue
             summaries = []
             if hasattr(item, "summary") and item.summary:
                 for s in item.summary:
@@ -132,8 +166,9 @@ def _parse_response_output(
                     if c_type in ("output_text", "text") or hasattr(c, "text"):
                         text = getattr(c, "text", "")
                         if text.strip():
-                            raw_output_parts.append(f"📝 AI says: {text}")
                             extracted = True
+                            if include_assistant_text:
+                                raw_output_parts.append(f"📝 AI says: {text}")
             if not extracted:
                 raw_output_parts.append(f"❓ {item_type}: {str(item)[:200]}")
 
@@ -258,6 +293,7 @@ async def _handle_no_computer_call(
                 notify_fn,
                 iteration=ctx.iteration_offset + iteration + 2,
                 model=strategy.model,
+                instructions=strategy.system_instructions,
                 previous_response_id=response_id,
                 tools=strategy.tool_definitions,
                 input=[{
@@ -321,6 +357,8 @@ async def run_execution_phase(
     Raises on unrecoverable API errors.
     """
     response = initial_response
+    pending_observation: dict | None = None
+    pending_live_observation: dict | None = None
     optimized_steps = _parse_optimized_steps(ctx.optimized_task)
     if ctx.resume_failed_step:
         failed_test_steps = ctx.resume_failed_step.get("test_step_indices", [])
@@ -332,7 +370,10 @@ async def run_execution_phase(
         if isinstance(failed_step_index, int) and failed_step_index in optimized_steps:
             ctx.current_test_step = failed_step_index
 
-    for iteration in range(ctx.max_iterations):
+    # The final action still needs its screenshot response consumed: finalize
+    # streams, account usage, attach observations and read the terminal verdict.
+    # That extra response must never execute another action or request a reply.
+    for iteration in range(ctx.max_iterations + int(ctx.max_iterations > 0)):
         # ── Cancellation check ──────────────────────────────
         if is_cancelled_fn():
             return True
@@ -346,13 +387,38 @@ async def run_execution_phase(
         reasoning_messages = _extract_reasoning(response)
         combined_text = _extract_text_output(response)
         model_step_context = "\n".join([combined_text, *reasoning_messages])
+        if pending_observation is not None:
+            attach_observation(pending_observation, model_step_context, response_id)
+            pending_observation = None
+        if pending_live_observation is not None:
+            attach_observation(pending_live_observation, model_step_context, response_id)
+            pending_live_observation = None
+        action_semantics = extract_action_semantics(model_step_context)
         step_index, test_step_reason = _resolve_test_step(
             optimized_steps,
             model_step_context,
             ctx.current_test_step,
         )
+        if combined_text:
+            await notify_fn("assistant_output", {
+                "text": combined_text,
+                "iteration": action_sequence_index,
+            })
+        if reasoning_messages:
+            await notify_fn("reasoning", {
+                "messages": reasoning_messages,
+                "iteration": action_sequence_index,
+            })
+
         # ── Parse and log response ──────────────────────────
-        raw_output_parts = _parse_response_output(response, cost_tracker, strategy, action_sequence_index)
+        raw_output_parts = _parse_response_output(
+            response,
+            cost_tracker,
+            strategy,
+            action_sequence_index,
+            include_reasoning=False,
+            include_assistant_text=False,
+        )
         await notify_fn("ai_message", {"messages": [
             f"━━━ AI Response (round {iteration + 1}, id: {response_id}) ━━━",
             *raw_output_parts,
@@ -363,10 +429,6 @@ async def run_execution_phase(
             action_index=action_sequence_index,
         )
 
-        if reasoning_messages:
-            await notify_fn("reasoning", {
-                "messages": reasoning_messages, "iteration": iteration + 1,
-            })
         # ── Dispatch on response type ───────────────────────
         computer_calls = [
             it for it in response.output
@@ -378,14 +440,11 @@ async def run_execution_phase(
         else:
             step_index = action_sequence_index
             action_reason = " | ".join(reasoning_messages) if reasoning_messages else ""
+        action_reason = action_semantics.get("purpose") or action_reason
         conflicting_verdict = _extract_explicit_verdict(combined_text)
         if computer_calls and conflicting_verdict:
             ctx.final_verdict = conflicting_verdict
             ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
-            await notify_fn("assistant_output", {
-                "text": combined_text,
-                "iteration": iteration + 1,
-            })
             await notify_fn("status", {
                 "status": "ai_done",
                 "message": f"AI finished with verdict: {ctx.final_verdict}",
@@ -394,11 +453,6 @@ async def run_execution_phase(
             break
 
         if not computer_calls:
-            if combined_text:
-                await notify_fn("assistant_output", {
-                    "text": combined_text,
-                    "iteration": iteration + 1,
-                })
             should_break, new_response = await _handle_no_computer_call(
                 ctx, notify_fn, client, strategy,
                 response_id, iteration, reasoning_messages, combined_text,
@@ -408,8 +462,25 @@ async def run_execution_phase(
             response = new_response
             continue
 
+        if iteration >= ctx.max_iterations:
+            ctx.final_verdict = "BLOCKED"
+            ctx.last_verbal_output = {"text": combined_text, "reasoning": reasoning_messages}
+            await notify_fn("status", {
+                "status": "ai_done",
+                "message": "Action budget exhausted; no additional computer action was executed",
+            })
+            break
+
+        # Never execute one call and silently leave another unanswered.
+        if len(computer_calls) != 1:
+            raise ValueError("Expected exactly one computer call per response")
         computer_call = computer_calls[0]
-        call_id = computer_call.call_id
+        call_id = getattr(computer_call, "call_id", None)
+        if (
+            not isinstance(call_id, str) or not call_id
+            or not isinstance(response_id, str) or not response_id or response_id == "unknown"
+        ):
+            raise ValueError("Computer call is missing its call_id or source response ID")
         # A computer_call means the AI moved past any confirmation.
         ctx.just_auto_replied = False
 
@@ -423,23 +494,62 @@ async def run_execution_phase(
             acknowledged_checks = checks
 
         # ── Action extraction + execution (delegated to strategy) ────────
-        action_result, screenshot_b64, action, action_reason = await strategy.run_computer_call(
-            computer_call, executor, step_index, action_reason,
-            ctx.max_retries, notify_fn, is_cancelled_fn, capture_screenshot,
-        )
+        call_actions = getattr(computer_call, "actions", None)
+        if call_actions is None:
+            call_action = getattr(computer_call, "action", None)
+            call_actions = [call_action] if call_action is not None else []
+        live_receipt = {
+            "action_index": action_sequence_index,
+            "test_step_index": step_index,
+            "source_call_id": call_id,
+            "source_response_id": response_id,
+            "purpose": action_reason,
+            "expected_outcome": action_semantics.get("expected_outcome", ""),
+            "requested_actions": [serialize_attempt_action(item) for item in call_actions],
+            "actions": [],
+            "execution_status": "in_progress",
+            "runner_acknowledged_safety_checks": [
+                {"id": c.id, "code": c.code, "message": c.message} for c in acknowledged_checks
+            ],
+        }
+        ctx.live_execution_log.append(live_receipt)
+        try:
+            action_result, screenshot_b64, action, action_reason = await strategy.run_computer_call(
+                computer_call, RecordingExecutor(executor, live_receipt["actions"]), step_index, action_reason,
+                ctx.max_retries, notify_fn, is_cancelled_fn, capture_screenshot,
+            )
+        except (Exception, asyncio.CancelledError):
+            live_receipt["execution_status"] = "interrupted"
+            raise
         if action_result is None:
             # Cancelled inside run_computer_call
+            live_receipt["execution_status"] = "interrupted"
             return True
+        live_receipt["execution_status"] = "returned"
+        live_receipt["reported_call_result"] = {
+            "success": action_result["success"],
+            "action_type": action_result["action_type"],
+            "detail": action_result["detail"],
+        }
+        pending_live_observation = live_receipt
 
         # ── Record successful step ───────────────────────────
         if action_result["success"]:
-            ctx.successful_steps.append({
+            recorded_step = {
                 "step_index": step_index,
                 "action_type": action_result["action_type"],
                 "action_detail": action_result["detail"],
                 "action_raw": strategy.serialize_action(action),
                 "reason": action_reason,
-            })
+                "test_step_description": test_step_reason,
+                "source_call_id": call_id,
+                "source_response_id": response_id,
+                **action_semantics,
+            }
+            ctx.successful_steps.append(recorded_step)
+            # Screenshot-only calls have no replayable action or checkpoint.
+            if recorded_step["action_raw"].get("type") != "screenshot":
+                pending_observation = recorded_step
 
         # ── Prepare next-round request ────────────────────────
         input_content = [{
@@ -459,22 +569,75 @@ async def run_execution_phase(
         await notify_fn("ai_message", {"messages": [
             f"📤 Sending screenshot to AI for analysis (round {iteration + 2})...",
         ]})
-        try:
-            response = await create_response(
-                client,
-                notify_fn,
-                iteration=ctx.iteration_offset + iteration + 2,
-                model=strategy.model,
-                previous_response_id=response_id,
-                tools=strategy.tool_definitions,
-                input=input_content,
-                truncation="auto",
-                reasoning=strategy.reasoning_param,
-            )
-        except Exception as e:
-            logger.error(f"API call failed: {e}")
-            await notify_fn("error", {"message": f"API call failed: {str(e)}"})
-            raise
+        # Keep the computer-result turn free of unrelated user messages. The
+        # backend binds the next observation via pending_observation; the model
+        # does not need to echo API bookkeeping IDs to create that association.
+        rollover = ctx.response_chain_images >= settings.RESPONSE_CHAIN_MAX_IMAGES
+        missing_call_retried = False
+        # At most: linked request, identical missing-call retry, independent handoff.
+        # A failed independent handoff is never recursively retried or re-executed.
+        for attempt in range(3):
+            request = {
+                "model": strategy.model,
+                "instructions": strategy.system_instructions,
+                "tools": strategy.tool_definitions,
+                "input": input_content,
+                "truncation": "auto",
+                "reasoning": strategy.reasoning_param,
+            }
+            if rollover:
+                await notify_fn("ai_message", {"messages": [
+                    f"Image context handoff {ctx.context_rollovers + 1}: "
+                    f"starting a fresh response chain (previous chain: {ctx.response_chain_images} images). "
+                    "Keeping task requirements, execution receipts and the latest screenshot; "
+                    "the last desktop action will NOT be repeated.",
+                ]})
+                if is_cancelled_fn():
+                    return True
+                request["input"] = build_rollover_input(
+                    ctx, screenshot_b64,
+                    next_iteration=ctx.iteration_offset + iteration + 2,
+                    latest_response_text=model_step_context,
+                )
+            else:
+                request["previous_response_id"] = response_id
+            try:
+                response = await create_response(
+                    client,
+                    notify_fn,
+                    iteration=ctx.iteration_offset + iteration + 2,
+                    **request,
+                )
+                # Commit counts only after a successful response, not for retries.
+                if rollover:
+                    ctx.response_chain_images = 1
+                    ctx.context_rollovers += 1
+                else:
+                    ctx.response_chain_images += 1
+                break
+            except Exception as e:
+                logger.warning(
+                    "Computer follow-up rejected: model=%s response_id=%s call_id=%s "
+                    "attempt=%s error_type=%s status=%s request_id=%s",
+                    strategy.model, response_id, call_id, attempt + 1, type(e).__name__,
+                    getattr(e, "status_code", None), getattr(e, "request_id", None),
+                )
+                if not rollover and is_image_limit_error(e):
+                    rollover = True
+                    continue
+                if not rollover and not missing_call_retried and isinstance(e, BadRequestError) and _is_missing_computer_call(e, call_id):
+                    missing_call_retried = True
+                    await notify_fn("ai_message", {"messages": [
+                        "⚠️ API could not associate the screenshot with its computer call. "
+                        "Retrying the same result once; the desktop action will NOT be repeated.",
+                        f"Response: {response_id}; call: {call_id}; "
+                        f"request: {getattr(e, 'request_id', None) or 'unavailable'}",
+                    ]})
+                    if is_cancelled_fn():
+                        return True
+                    continue
+                # core.run_task owns the single terminal error notification.
+                raise
 
     if ctx.final_verdict is None:
         ctx.final_verdict = "BLOCKED"

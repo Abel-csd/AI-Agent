@@ -39,7 +39,9 @@ async def run_cache_phase(
 
     await notify_fn("status", {"status": "replaying"})
     logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
-    replay_result = await replay_engine.replay_steps(cached_steps)
+    replay_result = await replay_engine.replay_steps(
+        cached_steps, task_description=ctx.task, execution_log=ctx.replay_execution_log,
+    )
     cost_tracker.add_replay(replay_result)
     await cost_tracker.emit_current_cost(notify_fn, phase="replay")
 
@@ -66,6 +68,12 @@ async def run_cache_phase(
     ctx.successful_steps = list(completed_replay_steps)
     ctx.iteration_offset = len(ctx.successful_steps)
     ctx.resume_completed_steps = list(completed_replay_steps)
+
+    if replay_result.get("cancelled"):
+        return True, {
+            "success": False, "steps": ctx.successful_steps,
+            "message": "Task cancelled", "from_cache": True,
+        }
 
     if (
         ctx.resume_from_failed_at is not None

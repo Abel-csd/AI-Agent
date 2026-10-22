@@ -34,6 +34,7 @@ from backend.agent.phase_cache import run_cache_phase
 from backend.agent.phase_analysis import run_analysis_phase
 from backend.agent.phase_planning import run_planning_phase
 from backend.agent.phase_execution import run_execution_phase
+from backend.agent.replay_progress import recording_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +114,18 @@ class ComputerUseAgent:
     def is_cancelled(self) -> bool:
         return self._cancelled
 
+    def replay_recording_metadata(self) -> dict:
+        """Also available to the controller when forced cancellation interrupts awaits."""
+        ctx = getattr(self, "_execution_context", None)
+        if ctx is None:
+            return {"save_eligible": False, "reason": "No execution context", "execution_log": []}
+        return recording_metadata(
+            ctx.replay_execution_log,
+            live_execution_log=ctx.live_execution_log,
+            response_chain_images=ctx.response_chain_images,
+            context_rollovers=ctx.context_rollovers,
+        )
+
     # ──────────── Notify frontend ────────────
 
     async def _notify(self, msg_type: str, data: dict):
@@ -150,6 +163,7 @@ class ComputerUseAgent:
             optimized_task=task,
         )
         cost_tracker = CostTracker()
+        self._execution_context = ctx
         notify = self._notify
 
         async def _cancelled_return() -> dict:
@@ -163,6 +177,7 @@ class ComputerUseAgent:
                 "success": False,
                 "steps": ctx.successful_steps,
                 "message": "Task cancelled",
+                "replay_recording": self.replay_recording_metadata(),
                 "total_cost_usd": cost_tracker.total_cost_usd,
                 "cost_details": cost_tracker.cost_details,
             }
@@ -180,6 +195,7 @@ class ComputerUseAgent:
             if early_exit:
                 return {
                     **early_result,
+                    "replay_recording": self.replay_recording_metadata(),
                     "total_cost_usd": cost_tracker.total_cost_usd,
                     "cost_details": cost_tracker.cost_details,
                 }
@@ -208,19 +224,7 @@ class ComputerUseAgent:
             )
 
             if self._cancelled:
-                await cost_tracker.emit_grand_total(notify)
-                await notify("complete", {
-                    "success": False,
-                    "message": "Task cancelled by user",
-                    "total_steps": 0,
-                })
-                return {
-                    "success": False,
-                    "steps": [],
-                    "message": "Task cancelled",
-                    "total_cost_usd": cost_tracker.total_cost_usd,
-                    "cost_details": cost_tracker.cost_details,
-                }
+                return await _cancelled_return()
 
             await notify("status", {"status": "executing"})
 
@@ -283,6 +287,7 @@ class ComputerUseAgent:
                 return {
                     "success": True,
                     "steps": ctx.successful_steps,
+                    "replay_recording": self.replay_recording_metadata(),
                     "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
                     "cost_details": cost_tracker.cost_details,
@@ -299,6 +304,7 @@ class ComputerUseAgent:
                 return {
                     "success": False,
                     "steps": ctx.successful_steps,
+                    "replay_recording": self.replay_recording_metadata(),
                     "message": verdict_message,
                     "total_cost_usd": cost_tracker.total_cost_usd,
                     "cost_details": cost_tracker.cost_details,
@@ -313,6 +319,7 @@ class ComputerUseAgent:
                 "success": False,
                 "steps": ctx.successful_steps,
                 "message": str(e),
+                "replay_recording": self.replay_recording_metadata(),
                 "total_cost_usd": cost_tracker.total_cost_usd,
                 "cost_details": cost_tracker.cost_details,
             }

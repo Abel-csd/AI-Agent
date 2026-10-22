@@ -11,6 +11,15 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 
+def _load_response_chain_max_images() -> int:
+    """Leave headroom below Azure's 50-image request limit; never disable rotation."""
+    try:
+        return max(1, min(45, int(os.getenv("RESPONSE_CHAIN_MAX_IMAGES", "40"))))
+    except ValueError:
+        logger.warning("Invalid RESPONSE_CHAIN_MAX_IMAGES; using 40")
+        return 40
+
+
 def _load_ice_servers() -> list[dict]:
     """Parse browser/worker RTCIceServer entries from a JSON environment variable."""
     raw = os.getenv(
@@ -40,6 +49,10 @@ class Settings:
     AZURE_OPENAI_ENDPOINT: str = os.getenv("AZURE_OPENAI_ENDPOINT", "")
     AZURE_OPENAI_API_KEY: str = os.getenv("AZURE_OPENAI_API_KEY", "")
     STREAM_RESPONSES: bool = os.getenv("STREAM_RESPONSES", "true").lower() not in {"0", "false", "no", "off"}
+    RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS: float = float(
+        os.getenv("RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS", "120")
+    )
+    RESPONSE_CHAIN_MAX_IMAGES: int = _load_response_chain_max_images()
     CUA_MODEL: str = os.getenv("CUA_MODEL", "computer-use-preview")
     CUA_API_VERSION: str = os.getenv("CUA_API_VERSION", "2024-12-01-preview")
     # Pricing for the CUA model (USD per 1 million tokens)

@@ -1,0 +1,21 @@
+{
+  "models": [
+    {
+      "name": "GPT-6.1-Sol",
+      "provider": "openai",
+      "protocol": "gpt",
+      "endpoint": "https://bys-xa-ai-resource.services.ai.azure.com/openai/v1",
+      "model": "gpt-6.1-sol",
+      "api_version": "",
+      "reasoning_effort": "medium",
+      "cost_input_per_m": 2.0,
+      "cost_cached_input_per_m": 0.1,
+      "cost_cache_write_per_m": 2.5,
+      "cost_output_per_m": 10.0,
+      "id": "custom-7d6c3ab42dcb467a94d3e304f2789af9",
+      "builtin": false,
+      "api_key": "42LInkrEjffMSpxSK6NN4QhATpv0Gu1TdCBuOqInIA09kjdZY5WYJQQJ99CCACHYHv6XJ3w3AAAAACOGX45d"
+    }
+  ],
+  "deleted_builtin_ids": []
+}

@@ -15,7 +15,8 @@ from types import SimpleNamespace
 from typing import Awaitable, Callable
 
 from backend.config import settings
-from backend.agent.client import create_openai_client
+from backend.agent.client import create_custom_client, create_openai_client
+from backend.agent.model_store import resolve_model
 from backend.agent.screenshot import take_screenshot
 from backend.agent.action_serializer import action_to_dict, describe_action
 from backend.agent.prompt import CUA_SYSTEM_INSTRUCTIONS, GPT54_SYSTEM_INSTRUCTIONS
@@ -144,8 +145,9 @@ class ModelStrategy(ABC):
 class CUAStrategy(ModelStrategy):
     """Strategy for the computer-use-preview (CUA) model."""
 
-    def __init__(self):
-        self._client = create_openai_client()
+    def __init__(self, config: dict | None = None):
+        self._config = config or {}
+        self._client = create_custom_client(config) if config else create_openai_client()
 
     @property
     def client(self):
@@ -153,11 +155,11 @@ class CUAStrategy(ModelStrategy):
 
     @property
     def model(self) -> str:
-        return settings.CUA_MODEL
+        return self._config.get("model", settings.CUA_MODEL)
 
     @property
     def mode_label(self) -> str:
-        return f"CUA ({settings.CUA_MODEL})"
+        return f"{self._config.get('name', 'CUA')} ({self.model})"
 
     @property
     def tool_definitions(self) -> list:
@@ -174,11 +176,19 @@ class CUAStrategy(ModelStrategy):
 
     @property
     def cost_input_per_m(self) -> float:
-        return settings.CUA_COST_INPUT_PER_M
+        return self._config.get("cost_input_per_m", settings.CUA_COST_INPUT_PER_M)
 
     @property
     def cost_output_per_m(self) -> float:
-        return settings.CUA_COST_OUTPUT_PER_M
+        return self._config.get("cost_output_per_m", settings.CUA_COST_OUTPUT_PER_M)
+
+    @property
+    def cost_cached_input_per_m(self) -> float:
+        return self._config.get("cost_cached_input_per_m", self.cost_input_per_m)
+
+    @property
+    def cost_cache_write_per_m(self) -> float:
+        return self._config.get("cost_cache_write_per_m", self.cost_input_per_m)
 
     async def run_computer_call(
         self, computer_call, executor, step_index, action_reason,
@@ -253,6 +263,7 @@ class GPTComputerStrategy(ModelStrategy):
         cost_cached_input_per_m: float = 0.0,
         cost_cache_write_per_m: float = 0.0,
         cost_output_per_m: float,
+        client=None,
     ):
         self._model = model
         self._label = label
@@ -261,7 +272,7 @@ class GPTComputerStrategy(ModelStrategy):
         self._cost_cached_input_per_m = cost_cached_input_per_m
         self._cost_cache_write_per_m = cost_cache_write_per_m
         self._cost_output_per_m = cost_output_per_m
-        self._client = create_openai_client(api_version=api_version)
+        self._client = client if client is not None else create_openai_client(api_version=api_version)
 
     @property
     def client(self):
@@ -401,6 +412,19 @@ def create_model_strategy(mode: str) -> ModelStrategy:
     mode : registered model mode from the Agent model selector
     """
     normalized_mode = mode.strip().lower()
+    custom = resolve_model(normalized_mode)
+    if custom is not None:
+        if custom["protocol"] == "cua":
+            return CUAStrategy(config=custom)
+        return GPTComputerStrategy(
+            model=custom["model"], label=custom["name"],
+            api_version=custom["api_version"], reasoning_effort=custom["reasoning_effort"],
+            cost_input_per_m=custom["cost_input_per_m"],
+            cost_cached_input_per_m=custom["cost_cached_input_per_m"],
+            cost_cache_write_per_m=custom["cost_cache_write_per_m"],
+            cost_output_per_m=custom["cost_output_per_m"],
+            client=create_custom_client(custom),
+        )
     if normalized_mode == "cua":
         return CUAStrategy()
     if normalized_mode == "gpt54":

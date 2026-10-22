@@ -1,10 +1,12 @@
 import asyncio
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from backend.agent.cost_tracker import CostTracker
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.phase_execution import (
+    _handle_no_computer_call,
     _parse_optimized_steps,
     _parse_response_output,
     _resolve_test_step,
@@ -117,6 +119,65 @@ class StepReasonMappingTests(unittest.TestCase):
             ctx.successful_steps[0]["reason"],
             'Check that Default is "Adjust according to available space".',
         )
+
+    def test_every_execution_followup_retains_system_instructions(self):
+        action = SimpleNamespace(type="click", x=10, y=20)
+        strategy = SimpleNamespace(
+            model="test-model",
+            system_instructions="Always provide CURRENT_STEP before acting.",
+            tool_definitions=[{"type": "computer"}],
+            reasoning_param={"effort": "low"},
+            run_computer_call=AsyncMock(return_value=(
+                {"success": True, "action_type": "click", "detail": "Click"},
+                "screenshot", action, "Launch Visual Studio.",
+            )),
+            serialize_action=lambda value: vars(value),
+            screenshot_output=lambda value: {"type": "computer_screenshot", "image_url": value},
+        )
+
+        def response(index):
+            return SimpleNamespace(
+                id=f"response-{index}", status="completed", usage=None,
+                output=[SimpleNamespace(
+                    type="computer_call", call_id=f"call-{index}",
+                    action=action, pending_safety_checks=[],
+                )],
+            )
+
+        ctx = ExecutionContext(
+            task=OPTIMIZED_CASE, optimized_task=OPTIMIZED_CASE,
+            max_iterations=3, max_retries=1, mode="test",
+        )
+        with patch("backend.agent.phase_execution.create_response", new=AsyncMock(
+            side_effect=[response(2), response(3), SimpleNamespace(output=[])],
+        )) as create:
+            asyncio.run(run_execution_phase(
+                ctx, AsyncMock(), None, None, strategy, CostTracker(), response(1),
+                lambda: False, AsyncMock(return_value="screenshot"),
+            ))
+
+        self.assertEqual(len(ctx.successful_steps), 3)
+        self.assertEqual(create.await_count, 3)
+        for call in create.await_args_list:
+            self.assertEqual(call.kwargs["instructions"], strategy.system_instructions)
+        self.assertEqual(
+            [call.kwargs["previous_response_id"] for call in create.await_args_list],
+            ["response-1", "response-2", "response-3"],
+        )
+
+    def test_completion_check_retains_system_instructions(self):
+        strategy = SimpleNamespace(
+            model="test-model", system_instructions="Always provide CURRENT_STEP before acting.",
+            tool_definitions=[{"type": "computer"}], reasoning_param={"effort": "low"},
+        )
+        ctx = ExecutionContext(task="Open settings", max_iterations=3, max_retries=1, mode="test")
+        with patch("backend.agent.phase_execution.create_response", new=AsyncMock()) as create:
+            should_break, _ = asyncio.run(_handle_no_computer_call(
+                ctx, AsyncMock(), None, strategy, "response-1", 0, [], "Checking settings",
+            ))
+
+        self.assertFalse(should_break)
+        self.assertEqual(create.await_args.kwargs["instructions"], strategy.system_instructions)
 
 
 if __name__ == "__main__":

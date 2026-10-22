@@ -4,6 +4,30 @@ FastAPI 服务作为本地控制平台，负责提供管理界面并调用 Azure
 电脑运行一个 worker，worker 只负责截取和操作本机桌面。可在 Agent 页面中选择多台
 已连接的电脑，同时下发同一个任务。
 
+## 自定义模型
+
+在 Agent 页面的 Model 下拉框选择 **Custom Model**，填写名称、Endpoint、
+Model / deployment、Key 和执行协议。新增模型默认使用 OpenAI compatible v1 接口，
+不需要选择 Service 或填写 API Version，也支持 Azure v1。Endpoint 应填写 API base URL，
+例如 `https://your-resource.services.ai.azure.com/openai/v1/` 或 `https://api.openai.com/v1`，
+不要添加 `/responses`。编辑已有版本化 Azure 模型时保留原连接模式和 API Version，
+不会自动迁移已有配置。
+模型必须支持 Responses API 和所选的 `computer` 或 `computer_use_preview` 工具，
+普通聊天模型不能直接作为桌面执行模型。分析和回放验证模型仍使用原有环境配置。
+
+Key 默认隐藏，只有按住眼睛按钮（鼠标、触屏或键盘空格 / Enter）时才显示，松开即隐藏；
+关闭对话框或提交后会清空输入。已有模型可在同一对话框中确认删除；内置模型删除后不再
+出现在列表中，但不修改 `.env`。已开始的任务不受删除影响。
+
+点击下方已添加的模型即可回填参数，修改后点击 **Save changes**；模型 ID 保持不变。
+编辑时 Key 留空会保留已保存的值，输入新 Key 则替换原值，不会回传已有明文 Key。
+点击 **New model** 可切回新增模式。内置模型参数仍由 `.env` 管理。
+
+自定义参数和 Key 保存在控制端 `data/models.json` 中，重启后保留。该文件含明文凭据，
+请限制文件访问权限，不要提交或共享；前端列表和 API 响应不会返回 Key。控制台当前没有
+用户级权限隔离，仅应开放给可信用户；远程访问应使用 HTTPS。Token pricing 默认为 0，
+需要准确费用时请填写服务商价格。
+
 ## 运行角色
 
 - **控制平台电脑**：只需要启动一次 `python run.py`。它运行 FastAPI、提供网页控制台、调用 Azure OpenAI，并将动作命令转发给目标机器。
@@ -99,6 +123,14 @@ mDNS 隐藏的 ICE 地址，而 VM 无法跨越虚拟网络解析该地址。系
 
 ## 四、使用限制与排查
 
+- 长 case 会自动切换图片上下文，避免 Azure 返回 `Exceeded maximum number of images (50)`。
+     控制端设置 `RESPONSE_CHAIN_MAX_IMAGES=40` 可指定每条响应链的图片预算（默认 40，限制为 1–45）。
+     初始截图计入预算；下一张截图将超预算时，新建独立响应链，只发送最新截图及文本续接记录。
+     原始任务、当前步骤、历史观察、回放记录及实时动作尝试（含失败和批次内动作）会保留；历史成功不代表当前画面已验证。
+     切换本身不会重新执行动作，不重置步数、费用或剩余执行预算。日志会显示 `Image context handoff`。
+     正常工具结果仍使用原响应链；新链不发送旧 `computer_call_output`，避免工具调用 ID 失配。
+     若提前收到明确的图片数量超限错误，仅用同一截图续接一次；其他错误和续接失败不会无限重试。
+     修改该配置后需重启控制端，无需修改 Azure 部署或远端 worker。
 - worker 必须在目标机器的**已登录桌面会话**中运行。若用 Windows 服务、锁屏会话或 RDP 断开后的非交互会话运行，`pyautogui` 可能无法看到或操作正确桌面。
 - 目标机器的屏幕必须保持可用；锁屏、睡眠和安全桌面弹窗会阻止截图或自动化操作。
 - WebRTC 在临时抓屏失败时会显示 `LOST SCREEN`，并在桌面恢复后自动继续，不会因单次失败终止视频轨道。
@@ -390,7 +422,17 @@ python run.py
 | AI 执行循环 | `phase_execution` | 通过 `ModelStrategy` 抽象屏蔽 CUA / GPT-5.4 差异 |
 | 动作执行 | `ActionExecutor.execute` | 坐标从模型空间缩放到实际屏幕，支持多显示器偏移 |
 | 成本统计 | `CostTracker` | 统一公式，各阶段共享同一实例 |
-| 结果保存 | `task_memory.save_successful_task` | 仅保存全程成功执行的步骤序列 |
+| 结果保存 | `task_memory.save_replay_task` | 成功运行后由用户在 Cost Saving 中选择保存，不跨调用合并步骤 |
+
+### Cost Saving：步骤目的与验证条件
+
+- 新运行的每次 computer call 使用 `ACTION_PURPOSE` 和 `EXPECTED_OUTCOME` 记录当前动作的具体目的、可观察成功条件，不再把原测试步骤标题当作所有动作的目的。
+- 缓存步骤保存 `purpose`、`expected_outcome`、`source_call_id` 和所属测试步骤；后端将下一轮 `OBSERVED_OUTCOME` 绑定到实际发出的上一调用，补充 `observed_outcome`，不依赖模型生成 API ID。可选的 `OBSERVED_CALL_ID` 若出现必须匹配。最终回复也可补充最后一个动作的观察。
+- `purpose_source` / `observation_source` 区分显式字段与旧格式兼容提取。旧格式仅从 `[Next Actions]` 获取动作目的、从紧邻的 `[Step Verification]` 获取历史观察，不推断缺失的成功条件。
+- Replay 将当前截图与 `expected_outcome` 对比，不把历史观察当作本次成功的证据。带成功条件的 Wait 会验证就绪状态；仍在加载、证据不清或空回复会按配置重试，耗尽后回退到 AI 执行。
+- Teams 中详细步骤默认折叠，展开后显示具体目的、动作、Expected、明确标为历史的原始观察及所属测试步骤。
+- 已有缓存保持兼容，不自动改写或补造语义；需要重新进行非缓存执行并选择保存，才能获得新字段。没有成功条件的旧 Wait 仍保持原有跳过验证行为。
+- 工具结果回传只包含匹配上一响应的 `computer_call_output`，不夹带用于观察关联的普通 user 消息。仅遇到当前 `call_id` 的 `No tool call found` 400 时重发同一结果一次，不重复桌面动作或截图；再次失败交由外层统一报告终态错误。服务端日志记录 response/call/request ID，供排查上游关联故障。
 
 ## 🔌 新增模型
 

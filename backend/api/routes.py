@@ -10,13 +10,16 @@ import binascii
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
+from pydantic import ValidationError
 
+from backend.agent.model_store import ModelCreate, add_model, delete_model, list_models, update_model
 from backend.agent.task_memory import (
     create_manual_test_case,
     delete_all_team_test_cases,
     delete_task,
     delete_team_test_case,
     list_all_tasks,
+    update_execution_step,
     update_test_case,
     clear_all_tasks,
 )
@@ -25,9 +28,48 @@ from backend.agent.screenshot import capture_jpeg_sync
 from backend.agent.remote_desktop import worker_registry
 from backend.agent.team_store import create_team, delete_team, list_teams, team_exists, update_team
 from backend.config import settings
-from backend.models.schemas import TeamCreateRequest, TestCaseCreateRequest, TestCaseUpdateRequest
+from backend.models.schemas import ExecutionStepUpdateRequest, TeamCreateRequest, TestCaseCreateRequest, TestCaseUpdateRequest
 
 router = APIRouter()
+
+
+@router.get("/api/models")
+async def get_models(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return {"models": list_models()}
+
+
+@router.post("/api/models", status_code=201)
+async def create_model(request: Request):
+    try:
+        payload = ModelCreate.model_validate(await request.json())
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid model parameters; check all required fields and values") from exc
+    try:
+        return {"model": add_model(payload)}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.patch("/api/models/{model_id}")
+async def edit_model(model_id: str, request: Request):
+    try:
+        model = update_model(model_id, await request.json())
+    except ValidationError as exc:
+        raise HTTPException(status_code=400, detail="Invalid model parameters; check all required fields and values") from exc
+    except ValueError as exc:
+        detail = "A model with this name already exists" if str(exc) == "A model with this name already exists" else "Invalid model parameters"
+        raise HTTPException(status_code=409 if detail.startswith("A model") else 400, detail=detail) from exc
+    if model is None:
+        raise HTTPException(status_code=404, detail="Custom model not found")
+    return {"model": model}
+
+
+@router.delete("/api/models/{model_id}")
+async def remove_model(model_id: str):
+    if not delete_model(model_id):
+        raise HTTPException(status_code=404, detail="Model not found")
+    return {"success": True}
 
 
 @router.get("/api/health")
@@ -108,10 +150,10 @@ async def remove_team(team_id: str):
 
 @router.get("/api/teams/{team_id}/tasks")
 async def get_team_tasks(team_id: str):
-    """Return the saved test cases owned by one team."""
+    """Return the saved test cases and execution steps owned by one team."""
     if not team_exists(team_id):
         raise HTTPException(status_code=404, detail="Team not found")
-    return {"tasks": list_all_tasks(team_id)}
+    return {"tasks": list_all_tasks(team_id, include_steps=True)}
 
 
 @router.post("/api/teams/{team_id}/tasks", status_code=201)
@@ -137,6 +179,24 @@ async def edit_team_test_case(team_id: str, task_id: str, payload: TestCaseUpdat
     if task is None:
         raise HTTPException(status_code=404, detail="Test case not found")
     return {"task": task}
+
+
+@router.patch("/api/teams/{team_id}/tasks/{task_id}/steps/{step_position}")
+async def edit_team_execution_step(team_id: str, task_id: str, step_position: int, request: Request):
+    """Edit a zero-based execution checkpoint using the full-record revision."""
+    if not team_exists(team_id):
+        raise HTTPException(status_code=404, detail="Team not found")
+    try:
+        payload = ExecutionStepUpdateRequest.model_validate(await request.json())
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid execution step fields or action parameters") from exc
+    try:
+        result = update_execution_step(task_id, team_id, step_position, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Execution step not found")
+    return result
 
 
 @router.delete("/api/teams/{team_id}/tasks/{task_id}")

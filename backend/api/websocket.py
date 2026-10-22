@@ -9,6 +9,7 @@ import json
 import logging
 import time
 import uuid
+from copy import deepcopy
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -17,6 +18,7 @@ from backend.api.event_hub import controller_event_hub
 from backend.agent.core import ComputerUseAgent
 from backend.agent.remote_desktop import RemoteDesktopSession, RemoteWorker, worker_registry
 from backend.agent.report_store import save_report
+from backend.agent.replay_progress import can_save_recording, INCOMPLETE_RECORDING_MESSAGE
 from backend.agent.task_memory import coalesce_replay_steps, list_all_tasks, save_replay_task
 from backend.agent.team_store import DEFAULT_TEAM_ID, team_exists
 from backend.config import settings
@@ -325,12 +327,6 @@ async def websocket_endpoint(ws: WebSocket):
                     for agent in agents_to_stop:
                         agent.cancel()
                     logger.info("Stop task request received")
-                    for worker_id in target_worker_ids:
-                        if worker_id != "local":
-                            try:
-                                await worker_registry.request(worker_id, "stop", timeout=3.0)
-                            except Exception:
-                                pass
                     await controller_event_hub.send(ws, {
                         "type": "status",
                         "data": {
@@ -339,6 +335,16 @@ async def websocket_endpoint(ws: WebSocket):
                             "worker_id": target_worker_ids[0] if len(target_worker_ids) == 1 else None,
                         },
                     })
+                    for worker_id in target_worker_ids:
+                        task = running_tasks.get(worker_id)
+                        if task and not task.done():
+                            task.cancel()
+                    for worker_id in target_worker_ids:
+                        if worker_id != "local":
+                            try:
+                                await worker_registry.request(worker_id, "stop", timeout=3.0)
+                            except Exception:
+                                pass
                 else:
                     await controller_event_hub.send(ws, {"type": "error", "data": {"message": "No task is currently running"}})
 
@@ -458,6 +464,7 @@ async def websocket_endpoint(ws: WebSocket):
                         })
                     except asyncio.CancelledError:
                         result = {"success": False, "steps": [], "message": "Task was forcibly cancelled", "total_cost_usd": 0.0}
+                        result["replay_recording"] = a.replay_recording_metadata()
                         payload = {
                             "type": "complete",
                             "data": {
@@ -472,6 +479,7 @@ async def websocket_endpoint(ws: WebSocket):
                     except Exception as e:
                         logger.exception("Agent task error")
                         result = {"success": False, "steps": [], "message": str(e), "total_cost_usd": 0.0}
+                        result["replay_recording"] = a.replay_recording_metadata()
                         payload = {
                             "type": "error",
                             "data": {
@@ -500,9 +508,12 @@ async def websocket_endpoint(ws: WebSocket):
                                 else None
                             ),
                             logs=execution_logs,
+                            replay_recording=result.get("replay_recording"),
                         )
                         try:
-                            await controller_event_hub.send(ws, {"type": "report_created", "data": {"report": report}})
+                            report_summary = {key: value for key, value in report.items()
+                                              if key not in {"logs", "cost_details", "replay_recording"}}
+                            await controller_event_hub.send(ws, {"type": "report_created", "data": {"report": report_summary}})
                         except Exception:
                             pass
                         optimized_task = result.get("optimized_task", t)
@@ -514,7 +525,18 @@ async def websocket_endpoint(ws: WebSocket):
                             ],
                             optimized_task,
                         )
-                        if result.get("success") and not result.get("from_cache") and replayable_steps:
+                        recording = result.get("replay_recording")
+                        save_eligible = can_save_recording(recording)
+                        if result.get("success") and not result.get("from_cache") and not save_eligible:
+                            reason = recording.get("reason") if isinstance(recording, dict) else ""
+                            try:
+                                await controller_event_hub.send(ws, {"type": "memory_save_unavailable", "data": {
+                                    "worker_id": worker_id,
+                                    "message": reason or INCOMPLETE_RECORDING_MESSAGE,
+                                }})
+                            except Exception:
+                                pass
+                        if result.get("success") and not result.get("from_cache") and replayable_steps and save_eligible:
                             completion_id = uuid.uuid4().hex
                             pending_completions[completion_id] = {
                                 "task_description": t,
@@ -522,6 +544,7 @@ async def websocket_endpoint(ws: WebSocket):
                                 "steps": replayable_steps,
                                 "team_id": team,
                                 "worker_id": worker_id,
+                                "replay_recording": deepcopy(recording),
                             }
                             try:
                                 await controller_event_hub.send(ws, {
@@ -575,6 +598,14 @@ async def websocket_endpoint(ws: WebSocket):
                 candidate = pending_completions.get(completion_id)
                 if not candidate:
                     await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {"message": "Save request expired"}})
+                    continue
+                if not can_save_recording(candidate.get("replay_recording")):
+                    pending_completions.pop(completion_id, None)
+                    await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {
+                        "completion_id": completion_id,
+                        "worker_id": candidate["worker_id"],
+                        "message": INCOMPLETE_RECORDING_MESSAGE,
+                    }})
                     continue
                 if not team_exists(candidate["team_id"]):
                     await controller_event_hub.send(ws, {"type": "memory_save_error", "data": {

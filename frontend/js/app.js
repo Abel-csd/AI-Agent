@@ -12,6 +12,8 @@ let currentMode = "cua";
 let teams = [];
 let selectedTeamId = "shared";
 let editingTestCase = null;
+let editingExecutionStep = null;
+let savingExecutionStep = false;
 let deletingTestCase = null;
 let deletingTeam = null;
 let deletingReport = null;
@@ -47,11 +49,8 @@ let streamRecoveryTimer = null;
 let streamRecoveryAttempt = 0;
 let frameRefreshFailureCount = 0;
 let usingFrameFallback = false;
+let frameFallbackPending = false;
 let webRTCConfiguration = null;
-const framePreviewTabId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-const framePreviewChannel = "BroadcastChannel" in window
-    ? new BroadcastChannel("ai-agent-frame-preview")
-    : null;
 let savedTasksRefreshTimer = null;
 const liveAssistantMessages = new Map();
 const liveThinkingBlocks = new Map();
@@ -75,6 +74,11 @@ const CONVERSATION_ACTIVITY_TYPES = new Set([
 ]);
 
 function setMode(mode) {
+    if (mode === "__custom__") {
+        document.getElementById("modelSelect").value = currentMode;
+        openModelManager();
+        return;
+    }
     currentMode = mode;
     const label = document.getElementById("modelSelect").options[
         document.getElementById("modelSelect").selectedIndex
@@ -192,17 +196,16 @@ function handleServerMessage(msg) {
 
         case "ai_message":
             if (data.messages) {
-                clearLiveActivityStreams(data.worker_id);
                 data.messages.forEach((message) => addWorkerLog(message, "ai", data.worker_id));
             }
             break;
 
         case "reasoning":
-            // Completed reasoning is included in the final Activity response dump.
+            finalizeLiveActivityStream(data, liveThinkingBlocks, "💭 AI thinking: ", data.messages);
             break;
 
         case "assistant_output":
-            // Completed output is included in the final Activity response dump.
+            finalizeLiveActivityStream(data, liveAssistantMessages, "📝 AI says: ", [data.text]);
             break;
 
         case "assistant_output_delta":
@@ -276,6 +279,10 @@ function handleServerMessage(msg) {
         case "memory_save_error":
             addWorkerLog(`❌ Unable to save test case: ${data.message}`, "error", data.worker_id);
             setInlineSavePromptBusy(data.completion_id, false, "", data.worker_id);
+            break;
+
+        case "memory_save_unavailable":
+            addWorkerLog(`⚠️ Cost Saving not available: ${data.message}`, "info", data.worker_id);
             break;
 
         case "manual_control_state":
@@ -1009,9 +1016,25 @@ function appendLiveActivityDelta(data, streams, label) {
     if (entry.closest("#logContainer")) followConversation(true);
 }
 
-function clearLiveActivityStreams(workerId) {
+function finalizeLiveActivityStream(data, streams, label, messages = []) {
+    const key = streamKey(data);
+    const entry = streams.get(key);
+    if (!entry) {
+        messages.forEach((message) => addWorkerLog(`${label}${message}`, "ai", data.worker_id));
+        return;
+    }
+    const text = entry.children[1];
+    text.textContent = `${label}${messages.join("\n\n")}`;
+    entry.closest(".activity-group")?.querySelector("summary small")?.replaceChildren(
+        document.createTextNode(text.textContent.slice(0, 80))
+    );
+    streams.delete(key);
+    if (entry.closest("#logContainer")) followConversation(true);
+}
+
+function clearLiveActivityStreams(workerId, streamCollections = [liveAssistantMessages, liveThinkingBlocks]) {
     const prefix = `${workerId || "local"}:`;
-    [liveAssistantMessages, liveThinkingBlocks].forEach((streams) => {
+    streamCollections.forEach((streams) => {
         for (const [key, entry] of streams) {
             if (!key.startsWith(prefix)) continue;
             const group = entry.closest(".activity-group");
@@ -1091,7 +1114,7 @@ function startStream(isRecovery = false) {
     if (!selectedWorkerId || document.hidden) return;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     const workerId = selectedWorkerId;
-    framePreviewChannel?.postMessage({ type: "claim", tabId: framePreviewTabId, workerId });
+    // Each controller owns its media peer; other tabs must not stop this preview.
     streamingWorkerId = workerId;
     const generation = frameStreamGeneration;
     renderMachineScreens(workerId, generation);
@@ -1133,6 +1156,8 @@ function scheduleStreamRecovery(workerId = selectedWorkerId, delay = 1000) {
 }
 
 function armRemoteFrameWatchdog(workerId, video) {
+    const generation = frameStreamGeneration;
+    const playbackTime = video.currentTime;
     streamRecoveryAttempt = 0;
     if (streamRecoveryTimer) {
         clearTimeout(streamRecoveryTimer);
@@ -1140,7 +1165,13 @@ function armRemoteFrameWatchdog(workerId, video) {
     }
     clearTimeout(remoteFrameWatchdog);
     remoteFrameWatchdog = setTimeout(() => {
-        if (workerId === selectedWorkerId && video.isConnected && !video.hidden) {
+        if (generation === frameStreamGeneration && workerId === selectedWorkerId && video.isConnected && !video.hidden) {
+            // Older browsers have no requestVideoFrameCallback. Check actual
+            // playback progress rather than reconnecting healthy video every 5s.
+            if (!video.paused && video.currentTime > playbackTime) {
+                armRemoteFrameWatchdog(workerId, video);
+                return;
+            }
             console.warn("Remote video stopped producing frames; reconnecting media session");
             scheduleStreamRecovery(workerId, 0);
         }
@@ -1149,6 +1180,10 @@ function armRemoteFrameWatchdog(workerId, video) {
 
 function beginFrameFallback() {
     if (!selectedWorkerId || !remotePeerId) return;
+    clearTimeout(remotePeerTimeout);
+    remotePeerTimeout = null;
+    frameFallbackPending = false;
+    clearInterval(framePollingTimer);
     usingFrameFallback = true;
     machineScreenGrid.querySelector("video[data-worker-id]")?.setAttribute("hidden", "");
     machineScreenGrid.querySelector("img[data-worker-id]")?.removeAttribute("hidden");
@@ -1179,6 +1214,7 @@ function stopRemoteMedia() {
     remoteFrameWatchdog = null;
     frameRefreshFailureCount = 0;
     usingFrameFallback = false;
+    frameFallbackPending = false;
     const peerId = remotePeerId;
     remotePeerId = null;
     if (remotePeerConnection) {
@@ -1187,12 +1223,22 @@ function stopRemoteMedia() {
         remotePeerConnection.close();
         remotePeerConnection = null;
     }
+    showLastMachineFrame();
     machineScreenGrid.querySelectorAll("video[data-worker-id]").forEach((video) => {
         video.srcObject = null;
     });
     if (peerId && ws && ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ action: "webrtc_stop", peer_id: peerId }));
     }
+}
+
+function showLastMachineFrame() {
+    machineScreenGrid.querySelectorAll("video[data-worker-id]").forEach((video) => {
+        video.hidden = true;
+    });
+    machineScreenGrid.querySelectorAll("img[data-worker-id]").forEach((image) => {
+        image.hidden = !image.dataset.frameObjectUrl;
+    });
 }
 
 function stopStream() {
@@ -1433,20 +1479,23 @@ async function getWebRTCConfiguration() {
 }
 
 async function startWebRTCStream(workerId) {
+    const generation = frameStreamGeneration;
     const peerId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
     const configuration = await getWebRTCConfiguration();
-    if (workerId !== selectedWorkerId || streamingWorkerId !== workerId) return;
+    if (generation !== frameStreamGeneration || workerId !== selectedWorkerId || streamingWorkerId !== workerId) return;
     const peer = new RTCPeerConnection(configuration);
     remotePeerId = peerId;
     remotePeerConnection = peer;
+    const isCurrentPeer = () => generation === frameStreamGeneration
+        && peer === remotePeerConnection && workerId === selectedWorkerId;
     peer.addTransceiver("video", { direction: "recvonly" });
     peer.ontrack = (event) => {
-        if (peer !== remotePeerConnection || workerId !== selectedWorkerId) return;
+        if (!isCurrentPeer()) return;
         const video = machineScreenGrid.querySelector(`video[data-worker-id="${CSS.escape(workerId)}"]`);
         const image = machineScreenGrid.querySelector(`img[data-worker-id="${CSS.escape(workerId)}"]`);
         if (!video) return;
         const markFrameReceived = () => {
-            if (peer !== remotePeerConnection || workerId !== selectedWorkerId) return;
+            if (!isCurrentPeer() || !video.isConnected) return;
             clearTimeout(remotePeerTimeout);
             remotePeerTimeout = null;
             video.hidden = false;
@@ -1455,13 +1504,16 @@ async function startWebRTCStream(workerId) {
         };
         video.addEventListener("loadeddata", markFrameReceived, { once: true });
         video.srcObject = event.streams[0] || new MediaStream([event.track]);
-        event.track.addEventListener("ended", () => scheduleStreamRecovery(workerId, 0), { once: true });
-        event.track.addEventListener("mute", () => scheduleStreamRecovery(workerId, 1500));
+        event.track.addEventListener("ended", () => {
+            if (isCurrentPeer()) scheduleStreamRecovery(workerId, 0);
+        }, { once: true });
+        event.track.addEventListener("mute", () => {
+            if (isCurrentPeer()) scheduleStreamRecovery(workerId, 1500);
+        });
         if ("requestVideoFrameCallback" in video) {
-            video.requestVideoFrameCallback(markFrameReceived);
             const watchFrames = () => {
-                if (peer !== remotePeerConnection || workerId !== selectedWorkerId || !video.isConnected) return;
-                armRemoteFrameWatchdog(workerId, video);
+                if (!isCurrentPeer() || !video.isConnected) return;
+                markFrameReceived();
                 video.requestVideoFrameCallback(watchFrames);
             };
             video.requestVideoFrameCallback(watchFrames);
@@ -1469,21 +1521,21 @@ async function startWebRTCStream(workerId) {
         video.play().catch(() => {});
     };
     peer.onconnectionstatechange = () => {
-        if (peer !== remotePeerConnection) return;
+        if (!isCurrentPeer()) return;
         if (["failed", "closed"].includes(peer.connectionState)) requestFrameFallback();
         if (peer.connectionState === "disconnected") {
-            clearTimeout(remotePeerTimeout);
-            remotePeerTimeout = setTimeout(requestFrameFallback, 3000);
+            scheduleStreamRecovery(workerId, 3000);
         }
-        if (peer.connectionState === "connected") {
-            clearTimeout(remotePeerTimeout);
-            remotePeerTimeout = null;
-        }
+        // Connected transport is not proof of a displayed frame. Only a decoded
+        // frame may cancel the first-frame deadline.
     };
     try {
-        await peer.setLocalDescription(await peer.createOffer());
+        const offer = await peer.createOffer();
+        if (!isCurrentPeer()) return;
+        await peer.setLocalDescription(offer);
+        if (!isCurrentPeer()) return;
         await waitForIceGathering(peer);
-        if (peer !== remotePeerConnection) return;
+        if (!isCurrentPeer()) return;
         if (!ws || ws.readyState !== WebSocket.OPEN) {
             peer.close();
             if (peer === remotePeerConnection) {
@@ -1498,8 +1550,11 @@ async function startWebRTCStream(workerId) {
             peer_id: peerId,
             offer: { type: peer.localDescription.type, sdp: peer.localDescription.sdp },
         }));
-        remotePeerTimeout = setTimeout(requestFrameFallback, 8000);
+        remotePeerTimeout = setTimeout(() => {
+            if (isCurrentPeer()) requestFrameFallback();
+        }, 8000);
     } catch (error) {
+        if (!isCurrentPeer()) return;
         console.warn("Unable to start WebRTC:", error);
         requestFrameFallback();
     }
@@ -1507,17 +1562,22 @@ async function startWebRTCStream(workerId) {
 
 async function applyWebRTCAnswer(data) {
     if (data.peer_id !== remotePeerId || data.worker_id !== selectedWorkerId || !remotePeerConnection) return;
+    const peer = remotePeerConnection;
     try {
-        await remotePeerConnection.setRemoteDescription(data.answer);
+        await peer.setRemoteDescription(data.answer);
     } catch (error) {
+        if (peer !== remotePeerConnection) return;
         console.warn("Unable to apply WebRTC answer:", error);
         requestFrameFallback();
     }
 }
 
 function requestFrameFallback() {
-    if (!selectedWorkerId || usingFrameFallback || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!selectedWorkerId || usingFrameFallback || frameFallbackPending || !ws || ws.readyState !== WebSocket.OPEN) return;
     clearTimeout(remotePeerTimeout);
+    clearTimeout(remoteFrameWatchdog);
+    remoteFrameWatchdog = null;
+    frameFallbackPending = true;
     if (!remotePeerId) remotePeerId = crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`;
     if (remotePeerConnection) {
         remotePeerConnection.ontrack = null;
@@ -1525,11 +1585,20 @@ function requestFrameFallback() {
         remotePeerConnection.close();
         remotePeerConnection = null;
     }
+    showLastMachineFrame();
+    const workerId = selectedWorkerId;
+    const generation = frameStreamGeneration;
     ws.send(JSON.stringify({
         action: "frame_fallback",
-        worker_id: selectedWorkerId,
+        worker_id: workerId,
         peer_id: remotePeerId,
     }));
+    remotePeerTimeout = setTimeout(() => {
+        remotePeerTimeout = null;
+        if (generation === frameStreamGeneration && frameFallbackPending) {
+            scheduleStreamRecovery(workerId, 0);
+        }
+    }, 5000);
 }
 
 function revokeMachineFrameUrls() {
@@ -2001,6 +2070,10 @@ function initUsageResizer() {
 
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
+    if (!modelsLoaded || !availableModels.some(model => model.id === currentMode)) {
+        addLog("Select an available model before starting a task", "warning");
+        return;
+    }
     if (selectedWorkerId && activeWorkerIds.has(selectedWorkerId)) {
         addWorkerLog("⚠️ A task is already running or stopping on this machine", "warning", selectedWorkerId);
         return;
@@ -2361,17 +2434,44 @@ function renderTeamTasks(tasks) {
         teamTasksList.innerHTML = '<p class="empty-hint">No saved test cases for this team</p>';
         return;
     }
-    teamTasksList.innerHTML = tasks.map((task) => `
+    teamTasksList.innerHTML = tasks.map((task) => {
+        const steps = task.steps || [];
+        const executionSteps = steps.length
+            ? `<details class="testcase-step-details">
+                <summary>Execution steps (${steps.length})</summary>
+                <ol class="testcase-steps">${steps.map((step, index) => {
+                const reasons = Array.isArray(step.reason) ? step.reason : [step.reason].filter(Boolean);
+                const purpose = step.purpose || reasons.join(" / ");
+                const testIndices = step.test_step_indices || [];
+                const testContext = step.test_step_description
+                    ? `Test step${testIndices.length > 1 ? "s" : ""}${testIndices.length ? ` ${testIndices.join(", ")}` : ""}: ${step.test_step_description}`
+                    : "";
+                return `<li>
+                    <div class="testcase-step-header"><strong>Step ${step.replay_index || index + 1}${purpose ? `: ${escapeHtml(purpose)}` : ""}</strong><button type="button" class="btn-small testcase-step-edit" data-task-id="${escapeAttr(task.task_id)}" data-step-position="${index}" aria-label="Edit execution step ${index + 1}">Edit</button></div>
+                    <span>${escapeHtml(step.action_detail || step.action_type || "Action details unavailable")}</span>
+                    ${step.expected_outcome ? `<span class="testcase-step-expected">Expected: ${escapeHtml(step.expected_outcome)}</span>` : ""}
+                    ${step.observed_outcome ? `<span class="testcase-step-context">${step.observation_source === "user" ? "Edited observation" : "Original observation"} (historical): ${escapeHtml(step.observed_outcome)}</span>` : ""}
+                    ${testContext ? `<span class="testcase-step-context">${escapeHtml(testContext)}</span>` : ""}
+                    ${step.manual_edit_at ? '<span class="testcase-step-edited">Manually edited · Not a new execution result</span>' : ""}
+                </li>`;
+            }).join("")}</ol>
+            </details>`
+            : '<p class="testcase-no-steps">No successful execution steps saved yet.</p>';
+        return `
         <article class="testcase-item">
-            <button type="button" class="testcase-load" data-task-id="${escapeAttr(task.task_id)}">
-                <span class="testcase-title">${escapeHtml(task.task_description)}</span>
-                <span class="testcase-meta">${task.created_manually ? "Manually added" : `${task.step_count} saved steps`} · ${formatDate(task.created_at)}</span>
-            </button>
-            <div class="testcase-actions">
-                <button type="button" class="btn-small testcase-edit" data-task-id="${escapeAttr(task.task_id)}" aria-label="Edit test case">Edit</button>
-                <button type="button" class="btn-small btn-delete testcase-delete" data-task-id="${escapeAttr(task.task_id)}" aria-label="Delete test case">Delete</button>
+            <div class="testcase-header">
+                <button type="button" class="testcase-load" data-task-id="${escapeAttr(task.task_id)}">
+                    <span class="testcase-title">${escapeHtml(task.task_description)}</span>
+                    <span class="testcase-meta">${task.created_manually && !steps.length ? "Manually added" : `${task.step_count} saved steps`} · ${formatDate(task.created_at)}</span>
+                </button>
+                <div class="testcase-actions">
+                    <button type="button" class="btn-small testcase-edit" data-task-id="${escapeAttr(task.task_id)}" aria-label="Edit test case">Edit</button>
+                    <button type="button" class="btn-small btn-delete testcase-delete" data-task-id="${escapeAttr(task.task_id)}" aria-label="Delete test case">Delete</button>
+                </div>
             </div>
-        </article>`).join("");
+            ${executionSteps}
+        </article>`;
+    }).join("");
     teamTasksList.querySelectorAll(".testcase-load").forEach((element) => {
         const task = tasks.find((item) => item.task_id === element.dataset.taskId);
         element.addEventListener("click", () => reuseTask(task.task_description));
@@ -2384,6 +2484,83 @@ function renderTeamTasks(tasks) {
         const task = tasks.find((item) => item.task_id === element.dataset.taskId);
         element.addEventListener("click", () => deleteTestCase(task));
     });
+    teamTasksList.querySelectorAll(".testcase-step-edit").forEach((element) => {
+        const task = tasks.find((item) => item.task_id === element.dataset.taskId);
+        element.addEventListener("click", () => editExecutionStep(task, Number(element.dataset.stepPosition)));
+    });
+}
+
+function editExecutionStep(task, position) {
+    if (savingExecutionStep || !task?.steps?.[position]) return;
+    editingExecutionStep = { task, position, teamId: task.team_id || selectedTeamId };
+    const step = task.steps[position];
+    document.getElementById("executionStepEditorTitle").textContent = `Edit execution step ${step.replay_index || position + 1}`;
+    for (const [id, field] of [
+        ["editStepPurpose", "purpose"], ["editStepActionDetail", "action_detail"],
+        ["editStepExpected", "expected_outcome"], ["editStepObserved", "observed_outcome"],
+        ["editStepTestDescription", "test_step_description"],
+    ]) document.getElementById(id).value = step[field] || "";
+    const reasons = Array.isArray(step.reason) ? step.reason : [step.reason].filter(Boolean);
+    document.getElementById("editStepReasons").value = JSON.stringify(reasons, null, 2);
+    document.getElementById("editStepActions").value = JSON.stringify(step.action_raw || {}, null, 2);
+    document.getElementById("editStepTestIndices").value = (step.test_step_indices || []).join(", ");
+    document.getElementById("executionStepEditorError").textContent = "";
+    document.getElementById("executionStepEditor").hidden = false;
+    document.getElementById("editStepPurpose").focus();
+}
+
+function closeExecutionStepEditor() {
+    if (savingExecutionStep) return;
+    editingExecutionStep = null;
+    document.getElementById("executionStepEditor").hidden = true;
+}
+
+function executionStepDraft(revision) {
+    const actionRaw = JSON.parse(document.getElementById("editStepActions").value);
+    if (!actionRaw || typeof actionRaw !== "object" || Array.isArray(actionRaw)) throw new Error("Execution actions must be a JSON object.");
+    const reason = JSON.parse(document.getElementById("editStepReasons").value);
+    if (!Array.isArray(reason) || reason.some((item) => typeof item !== "string")) throw new Error("Reasons must be a JSON array of strings.");
+    const indicesText = document.getElementById("editStepTestIndices").value.trim();
+    const tokens = indicesText ? indicesText.split(",").map((part) => part.trim()) : [];
+    if (tokens.some((part) => !/^[1-9]\d*$/.test(part) || !Number.isSafeInteger(Number(part)))) throw new Error("Test step numbers must be positive integers separated by commas.");
+    return {
+        revision, purpose: document.getElementById("editStepPurpose").value,
+        reason, action_detail: document.getElementById("editStepActionDetail").value,
+        action_raw: actionRaw, expected_outcome: document.getElementById("editStepExpected").value,
+        observed_outcome: document.getElementById("editStepObserved").value,
+        test_step_description: document.getElementById("editStepTestDescription").value,
+        test_step_indices: tokens.map(Number),
+    };
+}
+
+async function saveExecutionStepEdit(event) {
+    event.preventDefault();
+    if (!editingExecutionStep || savingExecutionStep) return;
+    const editor = editingExecutionStep;
+    const errorNode = document.getElementById("executionStepEditorError");
+    errorNode.textContent = "";
+    try {
+        const payload = executionStepDraft(editor.task.revision);
+        savingExecutionStep = true;
+        document.querySelectorAll("#executionStepEditor button").forEach((button) => { button.disabled = true; });
+        const response = await fetch(`/api/teams/${encodeURIComponent(editor.teamId)}/tasks/${encodeURIComponent(editor.task.task_id)}/steps/${editor.position}`, {
+            method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            const detail = Array.isArray(data.detail) ? data.detail.map((item) => `${item.loc?.slice(1).join(".") || "Step"}: ${item.msg}`).join("; ") : data.detail;
+            throw new Error(response.status === 409 ? "This test case changed since you opened it. Your draft is kept. Cancel and reopen the step to load the latest version." : detail || "Unable to save execution step");
+        }
+        savingExecutionStep = false;
+        closeExecutionStepEditor();
+        if (selectedTeamId === editor.teamId) await loadTeamTasks();
+        await loadSavedTasks();
+    } catch (error) {
+        errorNode.textContent = error.message;
+    } finally {
+        savingExecutionStep = false;
+        document.querySelectorAll("#executionStepEditor button").forEach((button) => { button.disabled = false; });
+    }
 }
 
 async function createTestCase(event) {
@@ -2639,6 +2816,8 @@ function formatLogTime(isoStr) {
 // ════════════════════════ Initialization ════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
     currentMode = document.getElementById("modelSelect").value;
+    initModelManager();
+    initModelPicker();
     connectWebSocket();
     loadTeams();
     loadReports();
@@ -2646,13 +2825,6 @@ document.addEventListener("DOMContentLoaded", () => {
     initUsageResizer();
     initManualRemoteControl();
     initTeamNameEditorOutsideClick();
-    if (framePreviewChannel) {
-        framePreviewChannel.onmessage = (event) => {
-            if (event.data?.type === "claim" && event.data.tabId !== framePreviewTabId) {
-                stopRemoteMedia();
-            }
-        };
-    }
     navigateTo(location.hash.replace("#", "") || "teams");
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !expandedMachinePanel.hidden) {

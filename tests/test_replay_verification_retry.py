@@ -4,9 +4,41 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from backend.agent.replay import ReplayEngine
+from backend.agent.task_memory import coalesce_replay_steps
 
 
 class ReplayVerificationRetryTests(unittest.TestCase):
+    def test_same_test_step_keeps_each_replay_verification_checkpoint(self):
+        executor = SimpleNamespace(execute=AsyncMock(return_value={
+            "success": True, "action_type": "click", "detail": "Click",
+        }))
+        capture = AsyncMock(side_effect=["shot-1", "shot-2", "shot-3"])
+        replay = ReplayEngine(
+            client=object(), model="test-model", cost_input_per_m=0, cost_output_per_m=0,
+            executor=executor, notify_fn=AsyncMock(), is_cancelled_fn=lambda: False,
+            capture_screenshot=capture, verification_attempts=1, verification_delay_seconds=0,
+        )
+        replay.verify_step_with_ai = AsyncMock(return_value={
+            "success": True, "input_tokens": 0, "output_tokens": 0,
+            "cost_usd": 0, "reply": "YES",
+        })
+        steps = coalesce_replay_steps([{
+            "step_index": 1, "action_type": "click", "reason": "Open settings",
+            "action_raw": {"type": "click", "x": index, "y": 20},
+        } for index in range(3)])
+
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()):
+            result = asyncio.run(replay.replay_steps(steps))
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(len(result["completed_steps"]), 3)
+        self.assertEqual(executor.execute.await_count, 3)
+        self.assertEqual(capture.await_count, 3)
+        self.assertEqual(
+            [call.args[0] for call in replay.verify_step_with_ai.await_args_list],
+            ["shot-1", "shot-2", "shot-3"],
+        )
+
     def test_uses_replay_delay_between_batch_actions(self):
         executor = SimpleNamespace(execute=AsyncMock(return_value={
             "success": True,

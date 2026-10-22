@@ -28,6 +28,15 @@ class ExecutionContext:
     resume_screenshot_b64: Optional[str] = None        # screen state at replay failure
     resume_failed_step: Optional[dict] = None          # step record that failed
     resume_completed_steps: list = field(default_factory=list)
+    # Updated before every executor await, including partial/failed attempts.
+    # Never merge these unverified receipts into successful_steps.
+    replay_execution_log: list = field(default_factory=list)
+
+    # ── Live continuation evidence (not a replacement replay recording) ──
+    # Planning starts an independent response chain with exactly one image.
+    response_chain_images: int = 1
+    context_rollovers: int = 0
+    live_execution_log: list = field(default_factory=list)
 
     # ── Accumulated by ExecutionPhase ────────────────────────
     successful_steps: list = field(default_factory=list)

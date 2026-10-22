@@ -11,6 +11,8 @@ Responsibilities:
 
 import asyncio
 import logging
+import re
+from copy import deepcopy
 from types import SimpleNamespace
 from typing import Callable, Awaitable, Optional
 
@@ -20,16 +22,31 @@ from backend.agent.task_memory import find_matching_task
 from backend.agent.screenshot import take_screenshot
 from backend.agent.prompt import step_verify_prompt
 from backend.agent.cost_tracker import CostTracker
+from backend.agent.replay_progress import recording_metadata
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_REPLAY_VERIFICATION_ATTEMPTS = 3
 DEFAULT_REPLAY_VERIFICATION_DELAY_SECONDS = 5.0
+NEXT_WAIT_VERIFICATION_DELAY_SECONDS = 5.0
 MAX_REPLAY_VERIFICATION_ATTEMPTS = 10
 MAX_REPLAY_VERIFICATION_DELAY_SECONDS = 60.0
 
 
+def _is_wait_step(step: dict) -> bool:
+    """Recognize standalone and normalized wait-only checkpoints, not mixed batches."""
+    if step.get("action_type") == "verify":
+        return False
+    raw = step.get("action_raw") or {}
+    if raw.get("type") == "wait":
+        return True
+    actions = raw.get("actions", []) if raw.get("type") == "batch" else []
+    return bool(actions) and all(action.get("type") == "wait" for action in actions)
+
+
 def _step_reason(step: dict) -> str:
+    if step.get("purpose"):
+        return step["purpose"]
     reason = step.get("reason", "")
     return " | ".join(reason) if isinstance(reason, list) else reason
 
@@ -109,7 +126,11 @@ class ReplayEngine:
 
     # ──────────── AI step verification ────────────
 
-    async def verify_step_with_ai(self, screenshot_b64: str, action_detail: str, reason: str = "") -> dict:
+    async def verify_step_with_ai(
+        self, screenshot_b64: str, action_detail: str, reason: str = "",
+        expected_outcome: str = "",
+        task_description: str = "",
+    ) -> dict:
         """
         Lightweight, context-free AI call to verify whether a replayed step succeeded
         based on the post-execution screenshot.
@@ -121,19 +142,20 @@ class ReplayEngine:
                           (e.g. "Click (960, 540) [left button]")
         reason          : optional intent / context from the original AI reasoning
                           (e.g. "Click the OK button to confirm the dialog")
+        expected_outcome: local, observable condition; never a historical success claim
 
         Returns
         -------
         dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
         """
-        result = {"success": True, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
+        result = {"success": False, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
         try:
             response = await self.client.responses.create(
                 model=self.model,
                 input=[{
                     "role": "user",
                     "content": [
-                        {"type": "input_text", "text": step_verify_prompt(action_detail, reason)},
+                        {"type": "input_text", "text": step_verify_prompt(action_detail, reason, expected_outcome, task_description)},
                         {
                             "type": "input_image",
                             "image_url": f"data:image/png;base64,{screenshot_b64}",
@@ -165,9 +187,10 @@ class ReplayEngine:
                             break
                 if text:
                     result["reply"] = text.strip()
-                    result["success"] = text.strip().upper().startswith("YES")
+                    result["success"] = bool(re.match(r"^YES\b", text.strip(), re.IGNORECASE))
                     return result
-            # No parseable reply — assume success to avoid blocking replay
+            # Missing evidence is not success; the replay loop retries with a new image.
+            result["reply"] = "NO: verification returned no readable evidence"
             return result
         except Exception as e:
             logger.error(f"Step AI verification failed: {e}")
@@ -177,7 +200,10 @@ class ReplayEngine:
 
     # ──────────── Step replay loop ────────────
 
-    async def replay_steps(self, steps: list[dict]) -> dict:
+    async def replay_steps(
+        self, steps: list[dict], *, task_description: str = "",
+        execution_log: list[dict] | None = None,
+    ) -> dict:
         """
         Execute each cached step via the executor, then verify it with AI.
 
@@ -195,13 +221,50 @@ class ReplayEngine:
         total_cost_usd = 0.0
         completed_steps: list[dict] = []
         last_screenshot_b64: Optional[str] = None
+        execution_log = execution_log if execution_log is not None else []
+        absorbed_wait_index: int | None = None
+
+        def finish(ok: bool, failed_at: int | None, *, cancelled: bool = False) -> dict:
+            return {
+                "ok": ok, "failed_at": failed_at, "cancelled": cancelled,
+                "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
+                "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens,
+                "total_cost_usd": total_cost_usd, "replay_recording": recording_metadata(execution_log),
+            }
+
+        async def execute_recorded(raw_action: dict, entry: dict):
+            receipt = {"action_index": len(entry["actions"]) + 1,
+                       "action_raw": deepcopy(raw_action), "status": "attempted"}
+            entry["actions"].append(receipt)
+            try:
+                result = await self.executor.execute(SimpleNamespace(**raw_action))
+            except (Exception, asyncio.CancelledError):
+                receipt["status"] = "uncertain"
+                entry["execution_status"] = "interrupted"
+                raise
+            receipt["status"] = "succeeded" if result["success"] else "failed"
+            return result
 
         for i, step in enumerate(steps):
             replay_index = step.get("replay_index", i + 1)
+            if i == absorbed_wait_index:
+                # Already waited and verified with the preceding checkpoint.
+                # Preserve its original index/record without dispatching another wait.
+                await self._notify("step", {
+                    "step_index": replay_index,
+                    "total_steps": len(steps),
+                    "action_type": "wait",
+                    "action_detail": "Wait absorbed into the preceding replay verification delay (5s)",
+                    "success": True,
+                    "screenshot": last_screenshot_b64,
+                    "is_replay": True,
+                    "reason": _step_reason(step),
+                    "expected_outcome": step.get("expected_outcome", ""),
+                })
+                continue
             if self._is_cancelled():
                 await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
-                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
+                return finish(False, i, cancelled=True)
 
             raw = step.get("action_raw", {})
             action_type = step.get("action_type", "")
@@ -226,16 +289,26 @@ class ReplayEngine:
                 completed_steps.append(step)
                 continue
 
+            entry = {
+                "replay_index": replay_index,
+                "test_step_indices": deepcopy(step.get("test_step_indices", [])),
+                "purpose": _step_reason(step), "action_detail": step.get("action_detail", ""),
+                "execution_status": "in_progress", "verification_status": "pending", "actions": [],
+            }
+            execution_log.append(entry)
             if raw.get("type") == "batch":
                 batch_actions = raw.get("actions", [])
                 result = None
                 action_details = []
                 contains_verifiable_action = False
                 for action_index, raw_action in enumerate(batch_actions):
+                    if self._is_cancelled():
+                        entry["execution_status"] = "interrupted"
+                        return finish(False, i, cancelled=True)
                     action = SimpleNamespace(**raw_action)
                     action_details.append(describe_action(action))
                     contains_verifiable_action = contains_verifiable_action or raw_action.get("type") != "wait"
-                    action_result = await self.executor.execute(action)
+                    action_result = await execute_recorded(raw_action, entry)
                     if not action_result["success"]:
                         result = action_result
                         break
@@ -248,14 +321,53 @@ class ReplayEngine:
                         "detail": " → ".join(action_details) if action_details else "Empty action batch",
                     }
             else:
-                action = SimpleNamespace(**raw)
-                result = await self.executor.execute(action)
+                result = await execute_recorded(raw, entry)
 
-            await asyncio.sleep(self.verification_delay_seconds)
-            screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
-            last_screenshot_b64 = screenshot_b64
+            entry["execution_status"] = "succeeded" if result["success"] else "failed"
 
             reason = _step_reason(step) or result["detail"]
+            expected_outcome = step.get("expected_outcome", "")
+            checkpoint_steps = [step]
+            next_wait = (
+                steps[i + 1]
+                if result["success"] and i + 1 < len(steps) and _is_wait_step(steps[i + 1])
+                else None
+            )
+            await asyncio.sleep(self.verification_delay_seconds)
+            if next_wait is not None:
+                if self._is_cancelled():
+                    return finish(False, i, cancelled=True)
+                absorbed_wait_index = i + 1
+                checkpoint_steps.append(next_wait)
+                wait_index = next_wait.get("replay_index", i + 2)
+                wait_expected = next_wait.get("expected_outcome", "")
+                # Keep readiness requirements; absorbing an action must not drop
+                # its acceptance criterion or use a historical observation as proof.
+                if wait_expected:
+                    expected_outcome = (
+                        f"Current step outcome: {expected_outcome}\n"
+                        f"Following wait readiness outcome (also required): {wait_expected}"
+                        if expected_outcome else wait_expected
+                    )
+                entry["expected_outcome"] = expected_outcome
+                entry["absorbed_wait"] = {
+                    "replay_index": wait_index,
+                    "duration_seconds": NEXT_WAIT_VERIFICATION_DELAY_SECONDS,
+                    "expected_outcome": wait_expected,
+                    "execution_status": "waiting",
+                }
+                await self._notify("ai_message", {"messages": [
+                    f"Replay {replay_index}: next step {wait_index} is wait; waiting an extra "
+                    f"{NEXT_WAIT_VERIFICATION_DELAY_SECONDS:g}s before screenshot verification. "
+                    "The wait step is absorbed and will not execute separately.",
+                ]})
+                await asyncio.sleep(NEXT_WAIT_VERIFICATION_DELAY_SECONDS)
+                entry["absorbed_wait"]["execution_status"] = "succeeded"
+                if self._is_cancelled():
+                    return finish(False, i, cancelled=True)
+
+            screenshot_b64 = await self._capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+            last_screenshot_b64 = screenshot_b64
 
             await self._notify("step", {
                 "step_index": replay_index,
@@ -266,6 +378,7 @@ class ReplayEngine:
                 "screenshot": screenshot_b64,
                 "is_replay": True,
                 "reason": reason,
+                "expected_outcome": expected_outcome,
             })
 
             logger.info(
@@ -276,17 +389,21 @@ class ReplayEngine:
             if not result["success"]:
                 await self._notify("status", {"status": "replay_failed", "step_index": replay_index})
                 logger.warning(f"[Replay] Step {replay_index} executor reported failure, aborting replay")
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
-                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
+                entry["verification_status"] = "not_run"
+                return finish(False, i)
 
-            # Only a standalone wait (or an all-wait batch) has no visible UI change.
-            # A batch that ends in wait must still be verified and charged as a batch.
-            if result["action_type"] == "wait":
+            # Legacy timing-only waits have no criterion. New readiness waits
+            # must satisfy their stored condition, using the same retry budget.
+            if result["action_type"] == "wait" and not expected_outcome:
                 await self._notify("ai_message", {"messages": [
                     f"⏭️ Replay {replay_index} is a wait action, skipping AI verification.",
                 ]})
                 logger.info(f"[Replay] Step {replay_index} is wait, skipping AI verification")
-                completed_steps.append(step)
+                entry["verification_status"] = "skipped"
+                completed_steps.extend(checkpoint_steps)
+                if self._is_cancelled():
+                    await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+                    return finish(False, i, cancelled=True)
                 continue
 
             await self._notify("ai_message", {"messages": [
@@ -296,6 +413,8 @@ class ReplayEngine:
             verify = None
             cost_msg = ""
             for attempt in range(1, self.verification_attempts + 1):
+                if self._is_cancelled():
+                    return finish(False, i, cancelled=True)
                 if attempt > 1:
                     await self._notify("ai_message", {"messages": [
                         f"Replay {replay_index} verification returned NO; waiting "
@@ -313,13 +432,9 @@ class ReplayEngine:
                     screenshot_b64,
                     action_detail=result["detail"],
                     reason=reason,
+                    expected_outcome=expected_outcome,
+                    task_description=task_description,
                 )
-
-                # Check cancellation immediately after the (potentially slow) AI verify call
-                if self._is_cancelled():
-                    await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
-                    return {"ok": False, "failed_at": i + 1, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
-                            "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
 
                 inp = verify["input_tokens"]
                 out = verify["output_tokens"]
@@ -327,6 +442,16 @@ class ReplayEngine:
                 total_input_tokens += inp
                 total_output_tokens += out
                 total_cost_usd += cost
+                entry["verification_reply"] = verify["reply"]
+                entry["verification_attempts"] = attempt
+                entry["verification_status"] = "passed" if verify["success"] else "failed"
+
+                if self._is_cancelled():
+                    # Preserve paid verification evidence, but do not start recovery.
+                    await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+                    if verify["success"]:
+                        completed_steps.extend(checkpoint_steps)
+                    return finish(False, i, cancelled=True)
 
                 cost_msg = (
                     f"tokens: input={inp} output={out} "
@@ -358,7 +483,7 @@ class ReplayEngine:
                     break
 
             if verify["success"]:
-                completed_steps.append(step)
+                completed_steps.extend(checkpoint_steps)
             else:
                 await self._notify("ai_message", {"messages": [
                     f"❌ AI determined replay {replay_index} did not succeed after "
@@ -366,8 +491,7 @@ class ReplayEngine:
                     f"   Action: {result['detail']}",
                 ]})
                 await self._notify("status", {"status": "replay_failed", "step_index": replay_index})
-                return {"ok": False, "failed_at": i, "completed_steps": completed_steps, "screenshot_b64": screenshot_b64,
-                        "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
+                return finish(False, i)
 
         total_tokens = total_input_tokens + total_output_tokens
         summary_msg = (
@@ -380,5 +504,7 @@ class ReplayEngine:
         logger.info(f"[Replay] {summary_msg}")
         await self._notify("ai_message", {"messages": [summary_msg]})
 
-        return {"ok": True, "failed_at": None, "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
-                "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens, "total_cost_usd": total_cost_usd}
+        if self._is_cancelled():
+            await self._notify("status", {"status": "cancelled", "message": "Task cancelled by user"})
+            return finish(False, None, cancelled=True)
+        return finish(True, None)

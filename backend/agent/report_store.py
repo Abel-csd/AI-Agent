@@ -46,6 +46,7 @@ def save_report(
     worker_id: str | None = None,
     status: str | None = None,
     logs: list[dict] | None = None,
+    replay_recording: dict | None = None,
 ) -> dict:
     """Append one completed, failed, or cancelled run to report history."""
     report = {
@@ -63,6 +64,8 @@ def save_report(
         "created_at": datetime.now(timezone.utc).isoformat(),
         "logs": logs or [],
     }
+    if replay_recording is not None:
+        report["replay_recording"] = replay_recording
     reports = _load_reports()
     reports.insert(0, report)
     _save_reports(reports)
@@ -75,7 +78,7 @@ def list_reports() -> list[dict]:
         {
             key: value
             for key, value in report.items()
-            if key not in {"logs", "cost_details"}
+            if key not in {"logs", "cost_details", "replay_recording"}
         }
         for report in _load_reports()
     ]

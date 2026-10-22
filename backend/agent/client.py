@@ -4,9 +4,19 @@ Centralised here so authentication logic is easy to swap out
 (API key ↔ Azure AD / DefaultAzureCredential).
 """
 
-from openai import AsyncAzureOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from backend.config import settings
+
+
+def create_custom_client(config: dict):
+    if config["provider"] == "azure":
+        return AsyncAzureOpenAI(
+            azure_endpoint=config["endpoint"],
+            api_key=config["api_key"],
+            api_version=config["api_version"],
+        )
+    return AsyncOpenAI(base_url=config["endpoint"], api_key=config["api_key"])
 
 
 def create_openai_client(api_version: str = None) -> AsyncAzureOpenAI:

@@ -8,12 +8,15 @@ import json
 import os
 import hashlib
 import threading
+from copy import deepcopy
 from datetime import datetime
 from types import SimpleNamespace
 from typing import Optional
 from difflib import SequenceMatcher
+from functools import wraps
 
 from backend.agent.action_serializer import describe_action
+from backend.models.schemas import ExecutionStepUpdateRequest, validate_execution_action
 
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
@@ -24,10 +27,23 @@ SIMILARITY_THRESHOLD = 0.85
 _MEMORY_LOCK = threading.RLock()
 
 
+def _locked(function):
+    @wraps(function)
+    def synchronized(*args, **kwargs):
+        with _MEMORY_LOCK:
+            return function(*args, **kwargs)
+    return synchronized
+
+
+def task_revision(record: dict) -> str:
+    return hashlib.sha256(json.dumps(record, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
 def _ensure_data_dir():
     os.makedirs(DATA_DIR, exist_ok=True)
 
 
+@_locked
 def _load_memory() -> list[dict]:
     """Load task memory"""
     _ensure_data_dir()
@@ -40,6 +56,7 @@ def _load_memory() -> list[dict]:
             return []
 
 
+@_locked
 def _save_memory(memory: list[dict]):
     """Save task memory"""
     _ensure_data_dir()
@@ -77,56 +94,57 @@ def _optimized_steps(optimized_task: str) -> dict[int, str]:
 
 
 def coalesce_replay_steps(steps: list[dict], optimized_task: str = "") -> list[dict]:
-    """Build continuous replay steps and preserve their optimized-step coverage."""
-    grouped_steps: list[dict] = []
+    """Normalize replay records without merging separate execution checkpoints.
+
+    The historical name is retained for callers. A test-step number or reason
+    describes intent, not execution identity: several computer calls may share
+    both. Keep each call's batch intact and never infer coverage of other test
+    steps. This must be idempotent across candidate creation, save and lookup.
+    Legacy merged batches remain readable; their lost boundaries cannot be
+    reconstructed from the leaf actions alone.
+    """
+    replay_steps: list[dict] = []
+    optimized_steps = _optimized_steps(optimized_task)
     for step in steps:
         actions = _raw_actions(step.get("action_raw", {}))
         if not actions or step.get("action_type") in {"verify", "screenshot"}:
             continue
 
-        test_indices = step.get("test_step_indices") or [step.get("step_index")]
+        test_indices = step.get("test_step_indices", [step.get("step_index")]) or []
         test_indices = [index for index in test_indices if isinstance(index, int)]
         reason = step.get("reason", "")
         reasons = reason if isinstance(reason, list) else [reason] if reason else []
-        same_test_step = bool(grouped_steps) and (
-            grouped_steps[-1]["test_step_indices"] == test_indices
-            and grouped_steps[-1]["reason"] == reasons
-        )
-        if same_test_step:
-            grouped_steps[-1]["action_raw"]["actions"].extend(actions)
-        else:
-            grouped_steps.append({
-                "action_type": "batch",
-                "action_detail": step.get("action_detail", ""),
-                "action_raw": {"type": "batch", "actions": list(actions)},
-                "test_step_indices": test_indices,
-                "reason": reasons,
-            })
-
-    optimized_steps = _optimized_steps(optimized_task)
-    for position, step in enumerate(grouped_steps):
-        current_index = step["test_step_indices"][0] if step["test_step_indices"] else None
-        next_indices = (
-            grouped_steps[position + 1]["test_step_indices"]
-            if position + 1 < len(grouped_steps)
-            else []
-        )
-        next_index = next_indices[0] if next_indices else None
-        if current_index in optimized_steps:
-            end_index = next_index - 1 if next_index and next_index > current_index else max(optimized_steps)
-            step["test_step_indices"] = list(range(current_index, end_index + 1))
-            step["reason"] = [optimized_steps[index] for index in step["test_step_indices"]]
-
-        actions = step["action_raw"]["actions"]
-        step["replay_index"] = position + 1
-        step["action_detail"] = " → ".join(
-            describe_action(SimpleNamespace(**action)) for action in actions
-        )
-    return grouped_steps
+        if not reasons and not step.get("manual_edit_at") and test_indices and all(index in optimized_steps for index in test_indices):
+            reasons = [optimized_steps[index] for index in test_indices]
+        normalized = {
+            "replay_index": len(replay_steps) + 1,
+            "action_type": "batch",
+            "action_detail": " → ".join(
+                describe_action(SimpleNamespace(**action)) for action in actions
+            ),
+            "action_raw": {"type": "batch", "actions": deepcopy(actions)},
+            "test_step_indices": test_indices,
+            "reason": list(reasons),
+        }
+        if step.get("action_detail_source") == "user":
+            normalized["action_detail"] = step.get("action_detail", "")
+        # Preserve per-call evidence through candidate/save/cache normalization.
+        # The parent test description is context, never an action's criterion.
+        for key in (
+            "purpose", "purpose_source", "expected_outcome", "observed_outcome",
+            "observation_source", "source_call_id", "source_response_id",
+            "observation_response_id", "test_step_description",
+            "expected_outcome_source", "action_detail_source", "manual_edit_at",
+        ):
+            if isinstance(step.get(key), str):
+                normalized[key] = step[key]
+        replay_steps.append(normalized)
+    return replay_steps
 
 
 # ────────────────────────────── Public Interface ──────────────────────────────
 
+@_locked
 def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dict]:
     """
     Search the memory store for a task matching the user input.
@@ -165,6 +183,7 @@ def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dic
     return None
 
 
+@_locked
 def save_replay_task(
     task_description: str,
     optimized_task: str,
@@ -208,6 +227,7 @@ def save_replay_task(
         return record
 
 
+@_locked
 def create_manual_test_case(task_description: str, team_id: str) -> dict:
     """Create a test case explicitly entered by a user.
 
@@ -242,6 +262,7 @@ def create_manual_test_case(task_description: str, team_id: str) -> dict:
     return record
 
 
+@_locked
 def update_test_case(task_id: str, team_id: str, task_description: str) -> Optional[dict]:
     """Update the text of a test case owned by the specified team."""
     cleaned_description = task_description.strip()
@@ -272,26 +293,71 @@ def update_test_case(task_id: str, team_id: str, task_description: str) -> Optio
     return record
 
 
-def list_all_tasks(team_id: Optional[str] = None) -> list[dict]:
-    """List all saved tasks (summary only, without step details)"""
+@_locked
+def update_execution_step(task_id: str, team_id: str, step_position: int, payload: ExecutionStepUpdateRequest) -> Optional[dict]:
+    """Edit one stored checkpoint without replacing or renumbering its neighbors."""
+    memory = _load_memory()
+    record = next((item for item in memory if item.get("task_id") == task_id and item.get("team_id", "shared") == team_id), None)
+    if record is None or step_position < 0 or step_position >= len(record.get("steps", [])):
+        return None
+    if payload.revision != task_revision(record):
+        raise ValueError("Stale task revision")
+    step = record["steps"][step_position]
+    changes = payload.model_dump(exclude={"revision"})
+    try:
+        if changes["action_raw"] == validate_execution_action(step.get("action_raw", {})):
+            changes["action_raw"] = deepcopy(step["action_raw"])
+    except ValueError:
+        pass
+    action_changed = changes["action_raw"] != step.get("action_raw", {})
+    detail_changed = changes["action_detail"] != step.get("action_detail", "")
+    if action_changed and not detail_changed:
+        changes["action_detail"] = " → ".join(describe_action(SimpleNamespace(**action)) for action in _raw_actions(changes["action_raw"]))
+    if all(value == step.get(key, [] if key in {"reason", "test_step_indices"} else "") for key, value in changes.items()):
+        return {"task": record, "revision": task_revision(record)}
+    now = datetime.utcnow().isoformat()
+    for field, source in (("purpose", "purpose_source"), ("expected_outcome", "expected_outcome_source"), ("observed_outcome", "observation_source")):
+        if changes[field] != step.get(field, ""):
+            step[source] = "user"
+    if detail_changed:
+        step["action_detail_source"] = "user"
+    elif action_changed:
+        step["action_detail_source"] = "generated"
+    if action_changed:
+        step["action_type"] = changes["action_raw"]["type"]
+    step.update(deepcopy(changes))
+    step["manual_edit_at"] = now
+    record["updated_at"] = now
+    _save_memory(memory)
+    return {"task": record, "revision": task_revision(record)}
+
+
+@_locked
+def list_all_tasks(team_id: Optional[str] = None, include_steps: bool = False) -> list[dict]:
+    """List saved tasks, optionally including execution steps for detail views."""
     memory = _load_memory()
     if team_id:
         memory = [record for record in memory if record.get("team_id", "shared") == team_id]
-    return [
-        {
-            "task_id": r["task_id"],
-            "task_description": r["task_description"],
-            "optimized_task": r.get("optimized_task", ""),
-            "step_count": len(r.get("steps", [])),
-            "success_count": r.get("success_count", 0),
-            "created_at": r.get("created_at", ""),
-            "team_id": r.get("team_id", "shared"),
-            "created_manually": r.get("created_manually", False),
+    tasks = []
+    for record in memory:
+        task = {
+            "task_id": record["task_id"],
+            "task_description": record["task_description"],
+            "optimized_task": record.get("optimized_task", ""),
+            "step_count": len(record.get("steps", [])),
+            "success_count": record.get("success_count", 0),
+            "created_at": record.get("created_at", ""),
+            "team_id": record.get("team_id", "shared"),
+            "created_manually": record.get("created_manually", False),
+            "revision": task_revision(record),
         }
-        for r in memory
-    ]
+        if include_steps:
+            task["steps"] = record.get("steps", [])
+        tasks.append(task)
+    return tasks
 
 
+@_locked
 def delete_task(task_id: str) -> bool:
     """Delete a record by task_id"""
     memory = _load_memory()
@@ -302,6 +368,7 @@ def delete_task(task_id: str) -> bool:
     return True
 
 
+@_locked
 def delete_team_test_case(task_id: str, team_id: str) -> bool:
     """Delete a test case only when it belongs to the requested team."""
     memory = _load_memory()
@@ -315,6 +382,7 @@ def delete_team_test_case(task_id: str, team_id: str) -> bool:
     return True
 
 
+@_locked
 def delete_all_team_test_cases(team_id: str) -> int:
     """Delete every test case owned by a deleted team and return the count."""
     memory = _load_memory()
@@ -325,6 +393,7 @@ def delete_all_team_test_cases(team_id: str) -> int:
     return deleted_count
 
 
+@_locked
 def clear_all_tasks():
     """Clear all task memory"""
     _save_memory([])

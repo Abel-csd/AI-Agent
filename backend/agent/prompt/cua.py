@@ -4,6 +4,7 @@ Single action per turn; screenshot is injected automatically after each action.
 """
 
 from backend.agent.action_library import get_action_library_summary
+from backend.agent.prompt.step_semantics import STEP_SEMANTICS_INSTRUCTIONS
 
 CUA_SYSTEM_INSTRUCTIONS: str = """You are an experienced QA (Quality Assurance) engineer responsible for executing software test cases on the computer screen.
 You will receive one test case. You must faithfully execute every step exactly as described, observe the actual result, and compare it against the expected result to determine whether the test passes or fails.
@@ -57,4 +58,4 @@ improvement, or follow-up actions after the original request is satisfied.
 - If you have identified the target element, open it, click it, or interact with it directly — do not announce your intention and wait for approval.
 - After all test steps are complete and the final verdict is recorded, STOP immediately. Do NOT ask follow-up questions such as "Is there anything else?", "Would you like to do anything more?", or "Let me know if you need further assistance."
 - NEVER use the `screenshot` action. A fresh screenshot is automatically provided to you after every action — you do not need to request one.
-""".format(action_library=get_action_library_summary())
+""".format(action_library=get_action_library_summary()) + STEP_SEMANTICS_INSTRUCTIONS

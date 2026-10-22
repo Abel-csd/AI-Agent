@@ -1,5 +1,6 @@
 """Native Azure OpenAI Responses streaming helpers."""
 
+import asyncio
 from collections.abc import Callable
 
 from backend.config import settings
@@ -17,7 +18,20 @@ async def create_response(
         return await client.responses.create(**request)
 
     async with client.responses.stream(**request) as stream:
-        async for event in stream:
+        events = stream.__aiter__()
+        while True:
+            try:
+                event = await asyncio.wait_for(
+                    anext(events),
+                    timeout=settings.RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS,
+                )
+            except StopAsyncIteration:
+                break
+            except TimeoutError as exc:
+                raise TimeoutError(
+                    "AI response stream was idle for "
+                    f"{settings.RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS:g} seconds"
+                ) from exc
             event_type = getattr(event, "type", "")
             delta = getattr(event, "delta", "") or ""
             if not delta:
@@ -36,4 +50,13 @@ async def create_response(
                     "iteration": iteration,
                 })
 
-        return await stream.get_final_response()
+        try:
+            return await asyncio.wait_for(
+                stream.get_final_response(),
+                timeout=settings.RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS,
+            )
+        except TimeoutError as exc:
+            raise TimeoutError(
+                "AI response stream ended without a final response within "
+                f"{settings.RESPONSE_STREAM_IDLE_TIMEOUT_SECONDS:g} seconds"
+            ) from exc
