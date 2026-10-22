@@ -18,17 +18,20 @@ class CostTracker:
         # Replay phase
         self.replay_input_tokens: int = 0
         self.replay_output_tokens: int = 0
+        self.replay_cached_input_tokens: int = 0
         self.replay_cost_usd: float = 0.0
 
         # Analysis phase
         self.analysis_input_tokens: int = 0
         self.analysis_output_tokens: int = 0
+        self.analysis_cached_input_tokens: int = 0
         self.analysis_cost_usd: float = 0.0
         self.analysis_usage_record: dict | None = None
 
         # Main execution loop
         self.ai_total_input_tokens: int = 0
         self.ai_total_output_tokens: int = 0
+        self.ai_total_cached_input_tokens: int = 0
         self.ai_total_cost_usd: float = 0.0
         self.execution_usage_records: list[dict] = []
 
@@ -37,15 +40,29 @@ class CostTracker:
     def add_replay(self, replay_result: dict) -> None:
         self.replay_input_tokens = replay_result.get("total_input_tokens", 0)
         self.replay_output_tokens = replay_result.get("total_output_tokens", 0)
+        self.replay_cached_input_tokens = replay_result.get("total_cached_input_tokens", 0)
         self.replay_cost_usd = replay_result.get("total_cost_usd", 0.0)
 
     def add_analysis(self, analysis_result: dict) -> None:
         self.analysis_input_tokens = analysis_result.get("input_tokens", 0)
         self.analysis_output_tokens = analysis_result.get("output_tokens", 0)
+        self.analysis_cached_input_tokens = analysis_result.get("cached_input_tokens", 0)
         self.analysis_cost_usd = analysis_result.get("cost_usd", 0.0)
         self.analysis_usage_record = deepcopy(analysis_result.get("usage_record"))
 
     # ── Single formula — all cost calculations must use this ────────
+
+    @staticmethod
+    def extract_cached_input_tokens(usage: object) -> int:
+        if isinstance(usage, dict):
+            inp = usage.get("input_tokens", 0) or 0
+            details = usage.get("input_tokens_details")
+        else:
+            inp = getattr(usage, "input_tokens", 0) or 0
+            details = getattr(usage, "input_tokens_details", None)
+        cached = (details.get("cached_tokens", 0) if isinstance(details, dict)
+                  else getattr(details, "cached_tokens", 0)) or 0
+        return max(0, min(cached, inp))
 
     @staticmethod
     def compute_cost(inp: int, out: int, input_rate: float, output_rate: float) -> float:
@@ -82,6 +99,7 @@ class CostTracker:
         cost_total = cost_in + cost_out
         self.ai_total_input_tokens += inp
         self.ai_total_output_tokens += out
+        self.ai_total_cached_input_tokens += cached_input_tokens
         self.ai_total_cost_usd += cost_total
         self.execution_usage_records.append({
             "model": model,
@@ -108,10 +126,10 @@ class CostTracker:
                 f"cache_write={cache_write_tokens}]"
             )
         return (
-            f"  |  tokens: input={inp} (${cost_in:.4f}){cache_detail} "
-            f"output={out} (${cost_out:.4f}) "
-            f"total={inp + out} (${cost_total:.4f}) "
-            f"[running total: ${self.ai_total_cost_usd:.4f}]"
+            f"  |  tokens: input={inp} (${cost_in:.6f}){cache_detail} "
+            f"output={out} (${cost_out:.6f}) "
+            f"total={inp + out} (${cost_total:.6f}) "
+            f"[running total: ${self.total_cost_usd:.6f}]"
         )
 
     # ── Derived totals ───────────────────────────────────────
@@ -119,6 +137,10 @@ class CostTracker:
     @property
     def total_cost_usd(self) -> float:
         return self.replay_cost_usd + self.analysis_cost_usd + self.ai_total_cost_usd
+
+    @property
+    def total_cached_input_tokens(self) -> int:
+        return self.replay_cached_input_tokens + self.analysis_cached_input_tokens + self.ai_total_cached_input_tokens
 
     @property
     def cost_details(self) -> dict:
@@ -140,6 +162,7 @@ class CostTracker:
                     + self.ai_total_output_tokens
                 ),
                 "estimated_cost_usd": self.total_cost_usd,
+                "cached_input_tokens": self.total_cached_input_tokens,
             },
         }
 
@@ -149,6 +172,9 @@ class CostTracker:
         """Emit the task's cumulative estimated cost after a billable phase."""
         await notify_fn("usage_update", {
             "current_cost_usd": self.total_cost_usd,
+            "input_tokens": self.replay_input_tokens + self.analysis_input_tokens + self.ai_total_input_tokens,
+            "output_tokens": self.replay_output_tokens + self.analysis_output_tokens + self.ai_total_output_tokens,
+            "cached_input_tokens": self.total_cached_input_tokens,
             **context,
         })
 

@@ -800,9 +800,11 @@ textarea:focus {
 
 .current-cost {
     display: flex;
+    flex-wrap: wrap;
+    flex-shrink: 0;
     align-items: baseline;
     justify-content: space-between;
-    gap: 12px;
+    gap: 5px 12px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--border-color);
     background: rgba(52, 211, 153, 0.05);
@@ -810,6 +812,7 @@ textarea:focus {
 
 .current-cost span { color: var(--text-muted); font-size: 0.7rem; }
 .current-cost strong { color: var(--accent-green); font-size: 1rem; font-variant-numeric: tabular-nums; }
+.current-token-usage { flex-basis: 100%; color: var(--text-secondary); font-size: 0.7rem; line-height: 1.5; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .usage-container {
     flex: 1;
@@ -1261,9 +1264,17 @@ textarea:focus {
 .cost-saving-card.is-discarded { opacity: 0.72; border-color: var(--border-color); background: rgba(255, 255, 255, 0.018); }
 .cost-saving-card.is-discarded .cost-saving-result { color: var(--text-muted); }
 
-.reports-card { max-width: 1180px; margin: auto; overflow: hidden; }
+.reports-card { max-width: 1180px; margin: auto; }
 .report-table-header, .report-open { display: grid; grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1fr) 80px 55px 80px 75px 125px; align-items: center; gap: 14px; padding: 13px 18px; }
 .report-table-header { padding-right: 92px; background: var(--bg-tertiary); color: var(--text-muted); font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
+.report-team-filter { position: relative; min-width: 0; }
+.report-team-filter summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; white-space: nowrap; cursor: pointer; }
+.report-team-filter summary::-webkit-details-marker { display: none; }
+.report-team-filter summary::after { content: ""; order: 1; width: 5px; height: 5px; margin-top: -3px; border-right: 1px solid currentColor; border-bottom: 1px solid currentColor; transform: rotate(45deg); }
+.report-team-filter summary span { order: 2; color: var(--text-secondary); font-weight: 400; text-transform: none; }
+.report-team-options { position: absolute; top: calc(100% + 8px); left: 0; z-index: 5; width: 240px; max-width: calc(100vw - 64px); max-height: 300px; overflow-y: auto; padding: 8px; background: var(--bg-secondary); border: 1px solid var(--border-color); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4); text-transform: none; letter-spacing: normal; }
+.report-team-options label { display: flex; align-items: center; gap: 8px; padding: 8px; color: var(--text-primary); font-size: 0.8rem; overflow-wrap: anywhere; cursor: pointer; }
+.report-team-options input { flex-shrink: 0; accent-color: var(--accent-blue); }
 .report-row { position: relative; border-top: 1px solid var(--border-color); }
 .report-open { width: 100%; padding-right: 92px; border: 0; color: var(--text-secondary); background: transparent; font: inherit; font-size: 0.8rem; text-align: left; cursor: pointer; }
 .report-open:hover, .report-open:focus-visible { background: rgba(79, 143, 247, 0.1); outline: none; }
@@ -1272,13 +1283,17 @@ textarea:focus {
 .status-badge { width: fit-content; padding: 3px 7px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; }
 .status-badge.success { color: var(--accent-green); background: rgba(52, 211, 153, 0.14); }
 .status-badge.failed { color: var(--accent-red); background: rgba(248, 113, 113, 0.14); }
-.report-detail { max-width: 1180px; margin: 20px auto 0; padding: 20px; }
+.report-detail { width: min(1100px, calc(100% - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 20px; color: var(--text-primary); overflow-y: auto; }
+.report-detail:not([open]) { display: none; }
+.report-detail::backdrop { background: rgba(0, 0, 0, 0.65); }
+.report-detail .section-subtitle { overflow-wrap: anywhere; }
 .report-detail-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 18px; border-bottom: 1px solid var(--border-color); padding-bottom: 14px; }
 .report-detail-header h3 { font-size: 1rem; overflow-wrap: anywhere; }
-.report-detail-message { color: var(--text-secondary); font-size: 0.85rem; margin: 14px 0; }
-.report-log-container { max-height: 400px; overflow: auto; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: var(--radius); font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 0.78rem; line-height: 1.55; }
+.report-detail-message { color: var(--text-secondary); font-size: 0.85rem; margin: 14px 0; overflow-wrap: anywhere; }
+.report-log-container { max-height: 60dvh; overflow: auto; padding: 12px; background: var(--bg-primary); border: 1px solid var(--border-color); border-radius: var(--radius); font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; font-size: 0.78rem; line-height: 1.55; }
 .report-log-entry { display: flex; gap: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.04); white-space: pre-wrap; }
 .report-log-entry time { flex: 0 0 auto; color: var(--text-muted); }
+.report-log-entry span { min-width: 0; overflow-wrap: anywhere; }
 
 .agent-page { height: 100%; padding: 0; overflow: hidden; }
 .agent-workspace { display: grid; grid-template-columns: 320px minmax(0, 1fr); height: 100%; gap: 1px; background: var(--border-color); }
@@ -1290,7 +1305,7 @@ textarea:focus {
 @media (max-width: 1300px) {
     .agent-workspace { grid-template-columns: 280px minmax(0, 1fr); }
     .report-table-header, .report-open { grid-template-columns: minmax(170px, 2fr) minmax(100px, 1fr) 75px 50px 70px 65px; }
-    .report-table-header span:last-child, .report-open time { display: none; }
+    .report-table-header > span:last-child, .report-open time { display: none; }
 }
 
 @media (max-width: 760px) {
@@ -1313,7 +1328,8 @@ textarea:focus {
     .conversation-side-panel { grid-row: 1; width: min(300px, calc(100% - 32px)); max-height: 520px; margin: 14px auto 0; padding: 0; }
     .conversation-side-panel .steps-panel { min-height: 180px; max-height: 260px; }
     .conversation-layout > .log-container { grid-row: 2; }
-    .report-table-header { display: none; }
+    .report-table-header { display: block; padding: 13px 18px; }
+    .report-table-header > span { display: none; }
     .report-open { grid-template-columns: 1fr 1fr; gap: 9px; }
     .report-detail { padding: 15px; }
 }

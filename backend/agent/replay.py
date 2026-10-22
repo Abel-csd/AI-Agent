@@ -148,7 +148,7 @@ class ReplayEngine:
         -------
         dict  {"success": bool, "input_tokens": int, "output_tokens": int, "cost_usd": float, "reply": str}
         """
-        result = {"success": False, "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0, "reply": ""}
+        result = {"success": False, "input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "cost_usd": 0.0, "reply": ""}
         try:
             response = await self.client.responses.create(
                 model=self.model,
@@ -170,6 +170,7 @@ class ReplayEngine:
                 out = getattr(usage, "output_tokens", 0) or 0
                 result["input_tokens"] = inp
                 result["output_tokens"] = out
+                result["cached_input_tokens"] = CostTracker.extract_cached_input_tokens(usage)
                 result["cost_usd"] = CostTracker.compute_cost(
                     inp, out,
                     self.cost_input_per_m,
@@ -203,6 +204,7 @@ class ReplayEngine:
     async def replay_steps(
         self, steps: list[dict], *, task_description: str = "",
         execution_log: list[dict] | None = None,
+        cost_tracker: CostTracker | None = None,
     ) -> dict:
         """
         Execute each cached step via the executor, then verify it with AI.
@@ -218,6 +220,7 @@ class ReplayEngine:
         """
         total_input_tokens = 0
         total_output_tokens = 0
+        total_cached_input_tokens = 0
         total_cost_usd = 0.0
         completed_steps: list[dict] = []
         last_screenshot_b64: Optional[str] = None
@@ -229,6 +232,7 @@ class ReplayEngine:
                 "ok": ok, "failed_at": failed_at, "cancelled": cancelled,
                 "completed_steps": completed_steps, "screenshot_b64": last_screenshot_b64,
                 "total_input_tokens": total_input_tokens, "total_output_tokens": total_output_tokens,
+                "total_cached_input_tokens": total_cached_input_tokens,
                 "total_cost_usd": total_cost_usd, "replay_recording": recording_metadata(execution_log),
             }
 
@@ -441,7 +445,15 @@ class ReplayEngine:
                 cost = verify["cost_usd"]
                 total_input_tokens += inp
                 total_output_tokens += out
+                total_cached_input_tokens += verify.get("cached_input_tokens", 0)
                 total_cost_usd += cost
+                if cost_tracker is not None:
+                    cost_tracker.add_replay({
+                        "total_input_tokens": total_input_tokens,
+                        "total_output_tokens": total_output_tokens,
+                        "total_cached_input_tokens": total_cached_input_tokens,
+                        "total_cost_usd": total_cost_usd,
+                    })
                 entry["verification_reply"] = verify["reply"]
                 entry["verification_attempts"] = attempt
                 entry["verification_status"] = "passed" if verify["success"] else "failed"
@@ -473,6 +485,9 @@ class ReplayEngine:
                 ]})
                 await self._notify("usage_update", {
                     "current_cost_usd": total_cost_usd,
+                    "input_tokens": total_input_tokens,
+                    "output_tokens": total_output_tokens,
+                    "cached_input_tokens": total_cached_input_tokens,
                     "phase": "replay",
                     "replay_index": replay_index,
                     "verification_attempt": attempt,

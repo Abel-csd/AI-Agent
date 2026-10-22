@@ -17,6 +17,9 @@ let savingExecutionStep = false;
 let deletingTestCase = null;
 let deletingTeam = null;
 let deletingReport = null;
+let reportRecords = [];
+let selectedReportTeamIds = null;
+let reportDetailGeneration = 0;
 let workers = [];
 let activeWorkerIds = new Set();
 let occupiedWorkerIds = new Set();
@@ -100,6 +103,8 @@ const logResizeHandle = $("#logResizeHandle");
 const logContainer = $("#logContainer");
 const usageContainer = $("#usageContainer");
 const currentCostValue = $("#currentCostValue");
+const currentTokenUsage = $("#currentTokenUsage");
+const EMPTY_TOKEN_USAGE = "Input: 0 · Cached (in Input): 0 · Output: 0 · Total: 0 tokens";
 const usagePanel = $("#usagePanel");
 const usageResizeHandle = $("#usageResizeHandle");
 const executionStepsPanel = $("#executionStepsPanel");
@@ -252,7 +257,7 @@ function handleServerMessage(msg) {
             break;
 
         case "usage_update":
-            setCurrentCost(data.current_cost_usd, data.worker_id);
+            setCurrentCost(data.current_cost_usd, data.worker_id, data);
             break;
 
         case "report_created":
@@ -966,13 +971,23 @@ function workerUsageContainer(workerId) {
         : usageContainer;
 }
 
-function setCurrentCost(cost, workerId = selectedWorkerId) {
+function setCurrentCost(cost, workerId = selectedWorkerId, usage = {}) {
     const formatted = `$${Number(cost || 0).toFixed(6)}`;
+    const cached = Number.isSafeInteger(usage.cached_input_tokens) && usage.cached_input_tokens >= 0
+        && usage.cached_input_tokens <= usage.input_tokens
+        ? usage.cached_input_tokens.toLocaleString("en-US") : "unavailable";
+    const tokens = Number.isSafeInteger(usage.input_tokens) && usage.input_tokens >= 0
+        && Number.isSafeInteger(usage.output_tokens) && usage.output_tokens >= 0
+        ? `Input: ${usage.input_tokens.toLocaleString("en-US")} · Cached (in Input): ${cached} · Output: ${usage.output_tokens.toLocaleString("en-US")} · Total: ${(usage.input_tokens + usage.output_tokens).toLocaleString("en-US")} tokens`
+        : "Token usage unavailable";
     if (!workerId || workerId === selectedWorkerId) {
         currentCostValue.textContent = formatted;
+        currentTokenUsage.textContent = tokens;
         return;
     }
-    ensureWorkerViewState(workerId).currentCost = formatted;
+    const state = ensureWorkerViewState(workerId);
+    state.currentCost = formatted;
+    state.currentTokenUsage = tokens;
 }
 
 function addUsage(message, workerId = selectedWorkerId) {
@@ -1055,6 +1070,7 @@ function clearLog() {
     logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
     usageContainer.innerHTML = '<p class="empty-hint">No usage yet</p>';
     currentCostValue.textContent = "$0.000000";
+    currentTokenUsage.textContent = EMPTY_TOKEN_USAGE;
     if (activeWorkerIds.has(selectedWorkerId)) markConversationActivity();
 }
 
@@ -1269,6 +1285,7 @@ function createWorkerViewState() {
         conversation,
         usage,
         currentCost: "$0.000000",
+        currentTokenUsage: EMPTY_TOKEN_USAGE,
         steps,
         statusIndicator: stateStatusIndicator,
         statusTextElement: stateStatusText,
@@ -1288,6 +1305,7 @@ function saveSelectedWorkerView() {
     state.conversation.replaceChildren(...logContainer.childNodes);
     state.usage.replaceChildren(...usageContainer.childNodes);
     state.currentCost = currentCostValue.textContent;
+    state.currentTokenUsage = currentTokenUsage.textContent;
     state.steps.replaceChildren(...stepsContainer.childNodes);
     state.statusIndicator.className = statusIndicator.className;
     state.statusTextElement.textContent = statusText.textContent;
@@ -1300,6 +1318,7 @@ function restoreSelectedWorkerView() {
     logContainer.replaceChildren(...state.conversation.childNodes);
     usageContainer.replaceChildren(...state.usage.childNodes);
     currentCostValue.textContent = state.currentCost;
+    currentTokenUsage.textContent = state.currentTokenUsage;
     stepsContainer.replaceChildren(...state.steps.childNodes);
     statusIndicator.className = state.statusIndicator.className;
     statusText.textContent = state.statusTextElement.textContent;
@@ -1964,6 +1983,7 @@ function resetUI() {
     stepCounter.textContent = "";
     usageContainer.innerHTML = '<p class="empty-hint">No usage yet</p>';
     currentCostValue.textContent = "$0.000000";
+    currentTokenUsage.textContent = EMPTY_TOKEN_USAGE;
     stepsContainer.innerHTML = '<p class="empty-hint">No steps executed yet</p>';
 }
 
@@ -2251,6 +2271,8 @@ async function loadTeams() {
         }
         renderTeams();
         renderTeamSelect();
+        renderReportTeamFilter();
+        renderReports();
         loadTeamTasks();
     } catch (error) {
         console.error("Failed to load teams:", error);
@@ -2652,10 +2674,18 @@ async function confirmTestCaseDelete() {
 }
 
 // ════════════════════════ Reports ════════════════════════
+function initReportTeamFilterOutsideClick() {
+    document.addEventListener("click", (event) => {
+        const filter = document.getElementById("reportTeamFilter");
+        if (filter.open && !filter.contains(event.target)) filter.open = false;
+    });
+}
+
 async function loadReports() {
     try {
         const response = await fetch("/api/reports");
         const data = await response.json();
+        if (!response.ok) throw new Error(data.detail || "Unable to load reports");
         renderReports(data.reports || []);
     } catch (error) {
         console.error("Failed to load reports:", error);
@@ -2663,20 +2693,64 @@ async function loadReports() {
     }
 }
 
+function getReportTeams() {
+    const options = new Map(teams.map((team) => [team.team_id, team.name]));
+    reportRecords.forEach((report) => {
+        if (!options.has(report.team_id)) options.set(report.team_id, `Unknown team (${report.team_id})`);
+    });
+    return options;
+}
+
+function renderReportTeamFilter() {
+    const container = document.getElementById("reportTeamOptions");
+    container.innerHTML = [...getReportTeams()].map(([id, name]) =>
+        `<label><input type="checkbox" data-team-id="${escapeAttr(id)}"${selectedReportTeamIds === null || selectedReportTeamIds.has(id) ? " checked" : ""} /> ${escapeHtml(name)}</label>`
+    ).join("");
+    container.querySelectorAll("input").forEach((input) => {
+        input.addEventListener("change", () => {
+            if (selectedReportTeamIds === null) selectedReportTeamIds = new Set(getReportTeams().keys());
+            if (input.checked) selectedReportTeamIds.add(input.dataset.teamId);
+            else selectedReportTeamIds.delete(input.dataset.teamId);
+            renderReports();
+        });
+    });
+}
+
+function selectAllReportTeams(checked) {
+    selectedReportTeamIds = checked ? null : new Set();
+    renderReportTeamFilter();
+    renderReports();
+}
+
 function renderReports(reports) {
-    closeReportDetail();
-    if (!reports.length) {
-        reportsList.innerHTML = '<p class="empty-hint">No reports yet. Run a test case to create one.</p>';
+    if (reports !== undefined) {
+        reportRecords = reports;
+        renderReportTeamFilter();
+    }
+    const availableTeams = getReportTeams();
+    const selectedCount = selectedReportTeamIds === null ? availableTeams.size
+        : [...availableTeams.keys()].filter((id) => selectedReportTeamIds.has(id)).length;
+    const allSelected = selectedReportTeamIds === null || (availableTeams.size > 0 && selectedCount === availableTeams.size);
+    document.getElementById("reportTeamFilterSummary").textContent = allSelected ? "All teams" : `${selectedCount} selected`;
+    const allCheckbox = document.getElementById("reportAllTeams");
+    allCheckbox.checked = allSelected;
+    allCheckbox.indeterminate = !allSelected && selectedCount > 0;
+    const visibleReports = selectedReportTeamIds === null ? reportRecords
+        : reportRecords.filter((report) => selectedReportTeamIds.has(report.team_id));
+    if (!visibleReports.length) {
+        reportsList.innerHTML = reportRecords.length
+            ? '<p class="empty-hint">No reports for the selected teams.</p>'
+            : '<p class="empty-hint">No reports yet. Run a test case to create one.</p>';
         return;
     }
-    reportsList.innerHTML = reports.map((report) => {
+    reportsList.innerHTML = visibleReports.map((report) => {
         const team = teams.find((item) => item.team_id === report.team_id);
         return `<article class="report-row">
             <button type="button" class="report-open" data-report-id="${escapeAttr(report.report_id)}" aria-label="Open report for ${escapeAttr(report.task_description)}">
                 <strong title="${escapeAttr(report.task_description)}">${escapeHtml(report.task_description)}</strong>
                 <span>${escapeHtml(team?.name || "Unknown team")}</span>
                 <span class="status-badge ${report.status === "success" ? "success" : "failed"}">${escapeHtml(report.status.charAt(0).toUpperCase() + report.status.slice(1))}</span>
-                <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(4)}</span>
+                <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(6)}</span>
                 <span>${Number(report.duration_seconds || 0).toFixed(1)}s</span><time>${formatDate(report.created_at)}</time>
             </button>
             <button type="button" class="btn-small btn-delete report-delete" data-report-id="${escapeAttr(report.report_id)}" aria-label="Delete report">Delete</button>
@@ -2686,7 +2760,7 @@ function renderReports(reports) {
         element.addEventListener("click", () => openReport(element.dataset.reportId));
     });
     reportsList.querySelectorAll(".report-delete").forEach((element) => {
-        const report = reports.find((item) => item.report_id === element.dataset.reportId);
+        const report = visibleReports.find((item) => item.report_id === element.dataset.reportId);
         element.addEventListener("click", () => deleteReport(report));
     });
 }
@@ -2724,15 +2798,18 @@ async function confirmReportDelete() {
 async function openReport(reportId) {
     const detail = document.getElementById("reportDetail");
     const logContainer = document.getElementById("reportLogContainer");
-    detail.hidden = false;
+    const generation = ++reportDetailGeneration;
     document.getElementById("reportDetailTitle").textContent = "Loading execution log...";
     document.getElementById("reportDetailMeta").textContent = "";
     document.getElementById("reportDetailMessage").textContent = "";
     logContainer.innerHTML = '<p class="empty-hint">Loading...</p>';
+    logContainer.scrollTop = 0;
+    if (!detail.open) detail.showModal();
 
     try {
         const response = await fetch(`/api/reports/${encodeURIComponent(reportId)}`);
         const data = await response.json();
+        if (generation !== reportDetailGeneration || !detail.open) return;
         if (!response.ok) throw new Error(data.detail || "Unable to load report");
         const report = data.report;
         const team = teams.find((item) => item.team_id === report.team_id);
@@ -2740,8 +2817,8 @@ async function openReport(reportId) {
         document.getElementById("reportDetailMeta").textContent = `${team?.name || "Unknown team"} · ${report.worker_id || "Local controller"} · ${report.status} · ${formatDate(report.created_at)} · ${report.mode}`;
         document.getElementById("reportDetailMessage").textContent = report.message || "No completion message was recorded.";
         renderReportLogs(report.logs || []);
-        detail.scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (error) {
+        if (generation !== reportDetailGeneration || !detail.open) return;
         document.getElementById("reportDetailTitle").textContent = "Unable to load execution log";
         logContainer.innerHTML = '<p class="empty-hint">Please refresh and try again.</p>';
         console.error("Failed to load report:", error);
@@ -2749,8 +2826,9 @@ async function openReport(reportId) {
 }
 
 function closeReportDetail() {
+    reportDetailGeneration++;
     const detail = document.getElementById("reportDetail");
-    if (detail) detail.hidden = true;
+    if (detail?.open) detail.close();
 }
 
 function renderReportLogs(logs) {
@@ -2825,6 +2903,7 @@ document.addEventListener("DOMContentLoaded", () => {
     initUsageResizer();
     initManualRemoteControl();
     initTeamNameEditorOutsideClick();
+    initReportTeamFilterOutsideClick();
     navigateTo(location.hash.replace("#", "") || "teams");
     document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && !expandedMachinePanel.hidden) {

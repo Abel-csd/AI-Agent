@@ -226,7 +226,10 @@ async function loadModels() {
     try {
         const body = await modelRequest("/api/models");
         if (generation !== modelLoadGeneration) return;
-        availableModels = body.models;
+        availableModels = [
+            ...body.models.filter(model => !model.builtin).reverse(),
+            ...body.models.filter(model => model.builtin),
+        ];
         modelsLoaded = true;
         renderModelSelect();
         renderExistingModels();
@@ -286,7 +289,7 @@ async function saveCustomModel(event) {
         });
         ++modelLoadGeneration;
         const existingIndex = availableModels.findIndex(model => model.id === body.model.id);
-        if (existingIndex === -1) availableModels.push(body.model);
+        if (existingIndex === -1) availableModels.unshift(body.model);
         else availableModels[existingIndex] = body.model;
         modelsLoaded = true;
         renderModelSelect(body.model.id);

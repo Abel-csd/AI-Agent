@@ -34,6 +34,7 @@ async def _call_analysis_api(
         "optimized_task": task,
         "input_tokens": 0,
         "output_tokens": 0,
+        "cached_input_tokens": 0,
         "cost_usd": 0.0,
         "usage_record": None,
     }
@@ -59,6 +60,7 @@ async def _call_analysis_api(
             out = getattr(usage, "output_tokens", 0) or 0
             result["input_tokens"] = inp
             result["output_tokens"] = out
+            result["cached_input_tokens"] = CostTracker.extract_cached_input_tokens(usage)
             result["cost_usd"] = CostTracker.compute_cost(
                 inp, out,
                 cost_input_per_m,

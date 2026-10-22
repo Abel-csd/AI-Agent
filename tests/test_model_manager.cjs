@@ -92,6 +92,42 @@ test('model selector preserves selection, falls back after deletion, and handles
     assert.equal(get('modelSelect').children.at(-1).text, 'Custom Model');
 });
 
+test('newest custom models appear first after loading without reordering built-ins or losing selection', async () => {
+    const { get, run } = harness();
+    await run('loadModels()');
+    run(`currentMode = 'old'; modelRequest = async () => ({models:[
+        {id:'builtin-a',name:'Built-in A',builtin:true},
+        {id:'builtin-b',name:'Built-in B',builtin:true},
+        {id:'old',name:'Old',builtin:false},
+        {id:'new',name:'New',builtin:false}
+    ]})`);
+    await run('loadModels()');
+    assert.deepEqual(get('modelSelect').children.map(option => option.value),
+        ['new', 'old', 'builtin-a', 'builtin-b', '__custom__']);
+    assert.deepEqual(get('existingModelsList').children.map(row => row.children[0].children[0].textContent),
+        ['New', 'Old', 'Built-in A', 'Built-in B']);
+    assert.equal(get('modelSelect').value, 'old');
+    await run('loadModels()');
+    assert.equal(get('modelSelect').children[0].value, 'new');
+});
+
+test('adding prepends a model and editing keeps its existing position', async () => {
+    const { get, run } = harness();
+    await run('loadModels()');
+    run(`availableModels = [{id:'old',name:'Old'},{id:'builtin',name:'Built-in',builtin:true}];
+        modelRequest = async () => ({model:{id:'new',name:'New'}});`);
+    await run('saveCustomModel({preventDefault() {}})');
+    assert.deepEqual(get('modelSelect').children.map(option => option.value),
+        ['new', 'old', 'builtin', '__custom__']);
+    assert.equal(get('modelSelect').value, 'new');
+    run(`selectModelForEditing(availableModels[1]);
+        modelRequest = async () => ({model:{id:'old',name:'Renamed'}});`);
+    await run('saveCustomModel({preventDefault() {}})');
+    assert.deepEqual(get('modelSelect').children.map(option => option.value),
+        ['new', 'old', 'builtin', '__custom__']);
+    assert.equal(get('modelSelect').children[1].text, 'Renamed');
+});
+
 test('successful add recovers a failed initial load and clears the Key on failure too', async () => {
     const { get, run } = harness();
     await run('loadModels()');

@@ -84,6 +84,7 @@ class ComputerUseAgent:
         )
         self.on_status = on_status or (lambda msg: asyncio.sleep(0))
         self._cancelled = False
+        self._cost_tracker = CostTracker()
         self.replay = ReplayEngine(
             client=self.client,
             model=self.strategy.model,
@@ -126,6 +127,13 @@ class ComputerUseAgent:
             context_rollovers=ctx.context_rollovers,
         )
 
+    def cost_summary(self) -> dict:
+        """Preserve incurred usage even when cancellation interrupts the task."""
+        return {
+            "total_cost_usd": self._cost_tracker.total_cost_usd,
+            "cost_details": self._cost_tracker.cost_details,
+        }
+
     # ──────────── Notify frontend ────────────
 
     async def _notify(self, msg_type: str, data: dict):
@@ -163,6 +171,7 @@ class ComputerUseAgent:
             optimized_task=task,
         )
         cost_tracker = CostTracker()
+        self._cost_tracker = cost_tracker
         self._execution_context = ctx
         notify = self._notify
 
@@ -172,6 +181,7 @@ class ComputerUseAgent:
                 "success": False,
                 "message": "Task cancelled by user",
                 "total_steps": len(ctx.successful_steps),
+                "total_cost_usd": cost_tracker.total_cost_usd,
             })
             return {
                 "success": False,

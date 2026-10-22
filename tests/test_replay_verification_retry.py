@@ -8,6 +8,20 @@ from backend.agent.task_memory import coalesce_replay_steps
 
 
 class ReplayVerificationRetryTests(unittest.TestCase):
+    def test_verification_extracts_cached_tokens(self):
+        response = SimpleNamespace(
+            usage=SimpleNamespace(input_tokens=100, output_tokens=10,
+                                  input_tokens_details=SimpleNamespace(cached_tokens=60)),
+            output=[SimpleNamespace(type="text", text="YES")],
+        )
+        replay = ReplayEngine(
+            client=SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(return_value=response))),
+            model="test-model", cost_input_per_m=0, cost_output_per_m=0,
+            executor=object(), notify_fn=AsyncMock(), is_cancelled_fn=lambda: False,
+        )
+        result = asyncio.run(replay.verify_step_with_ai("shot", "Click"))
+        self.assertEqual(result["cached_input_tokens"], 60)
+
     def test_same_test_step_keeps_each_replay_verification_checkpoint(self):
         executor = SimpleNamespace(execute=AsyncMock(return_value={
             "success": True, "action_type": "click", "detail": "Click",
@@ -106,9 +120,9 @@ class ReplayVerificationRetryTests(unittest.TestCase):
             capture_screenshot=capture_screenshot,
         )
         replay.verify_step_with_ai = AsyncMock(side_effect=[
-            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.1, "reply": "NO loading"},
-            {"success": False, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.2, "reply": "NO loading"},
-            {"success": True, "input_tokens": 1, "output_tokens": 1, "cost_usd": 0.3, "reply": "YES ready"},
+            {"success": False, "input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 1, "cost_usd": 0.1, "reply": "NO loading"},
+            {"success": False, "input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 0, "cost_usd": 0.2, "reply": "NO loading"},
+            {"success": True, "input_tokens": 1, "output_tokens": 1, "cached_input_tokens": 1, "cost_usd": 0.3, "reply": "YES ready"},
         ])
         steps = [{
             "replay_index": 1,
@@ -137,6 +151,17 @@ class ReplayVerificationRetryTests(unittest.TestCase):
         ]
         for actual, expected in zip(usage_updates, [0.1, 0.3, 0.6], strict=True):
             self.assertAlmostEqual(actual, expected)
+        token_updates = [
+            (call.args[1]["input_tokens"], call.args[1]["output_tokens"])
+            for call in notify.await_args_list
+            if call.args[0] == "usage_update"
+        ]
+        self.assertEqual(token_updates, [(1, 1), (2, 2), (3, 3)])
+        self.assertEqual([
+            call.args[1]["cached_input_tokens"] for call in notify.await_args_list
+            if call.args[0] == "usage_update"
+        ], [1, 1, 2])
+        self.assertEqual(result["total_cached_input_tokens"], 2)
         cost_messages = [
             message
             for call in notify.await_args_list

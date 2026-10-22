@@ -102,7 +102,7 @@ def _parse_response_output(
         inp = getattr(usage, "input_tokens", 0) or 0
         out = getattr(usage, "output_tokens", 0) or 0
         input_details = getattr(usage, "input_tokens_details", None)
-        cached_in = getattr(input_details, "cached_tokens", 0) or 0
+        cached_in = CostTracker.extract_cached_input_tokens(usage)
         cache_write = (
             getattr(input_details, "cache_write_tokens", 0)
             or getattr(input_details, "cache_creation_tokens", 0)

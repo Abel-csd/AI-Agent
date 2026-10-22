@@ -463,7 +463,7 @@ async def websocket_endpoint(ws: WebSocket):
                             },
                         })
                     except asyncio.CancelledError:
-                        result = {"success": False, "steps": [], "message": "Task was forcibly cancelled", "total_cost_usd": 0.0}
+                        result = {"success": False, "steps": [], "message": "Task was forcibly cancelled", **a.cost_summary()}
                         result["replay_recording"] = a.replay_recording_metadata()
                         payload = {
                             "type": "complete",
@@ -471,6 +471,7 @@ async def websocket_endpoint(ws: WebSocket):
                                 "success": False,
                                 "message": "Task was forcibly cancelled",
                                 "total_steps": 0,
+                                "total_cost_usd": result["total_cost_usd"],
                                 "worker_id": worker_id,
                             },
                         }

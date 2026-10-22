@@ -6,21 +6,15 @@
     "is_default": true
   },
   {
-    "team_id": "166d808b2d044a35968b4d61294ef56b",
-    "name": "Web team",
-    "created_at": "2026-07-29T08:42:30.079921+00:00",
-    "is_default": false
-  },
-  {
-    "team_id": "86ff517db9c94855bbcbd30fc9866817",
-    "name": "VS Code team",
-    "created_at": "2026-09-09T11:54:37.021976+00:00",
-    "is_default": false
-  },
-  {
-    "team_id": "16987207226a4e98aafdb69ae3c331df",
+    "team_id": "107b6840655a41a1b854ae58461ca80b",
     "name": "C++ team",
-    "created_at": "2026-10-22T02:00:32.418676+00:00",
+    "created_at": "2026-10-22T07:55:57.106800+00:00",
+    "is_default": false
+  },
+  {
+    "team_id": "f09fab33fa0f45c38becf824898cecc7",
+    "name": "Azure Tools",
+    "created_at": "2026-10-22T08:46:58.514089+00:00",
     "is_default": false
   }
 ]

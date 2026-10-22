@@ -102,6 +102,24 @@ class RecordingMetadataTests(unittest.TestCase):
 
 
 class ReplayRecordingIntegrityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_forced_cancellation_preserves_paid_replay_cost_before_replay_returns(self):
+        replay = self.make_replay()
+        tracker = CostTracker()
+
+        async def interrupt(message_type, data):
+            if message_type == "usage_update":
+                raise asyncio.CancelledError()
+
+        self.notify.side_effect = interrupt
+        replay.try_replay_cached = AsyncMock(return_value=[step(), step(2)])
+        with self.assertRaises(asyncio.CancelledError):
+            await run_cache_phase(context(), self.notify, replay, tracker)
+        self.assertEqual(tracker.replay_input_tokens, 11)
+        self.assertEqual(tracker.replay_output_tokens, 7)
+        self.assertAlmostEqual(tracker.total_cost_usd, 0.000043)
+        self.assertEqual(tracker.cost_details["totals"]["input_tokens"], 11)
+        self.create.assert_awaited_once()
+
     def make_replay(self):
         self.cancelled = False
         self.create = AsyncMock(return_value=response())

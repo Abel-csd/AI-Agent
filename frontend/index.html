@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Computer Use Agent</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=49" />
+    <link rel="stylesheet" href="/static/css/style.css?v=52" />
 </head>
 <body>
     <div class="app-shell">
@@ -41,8 +41,10 @@
 
             <section id="reportsView" class="page-view" aria-labelledby="reportsTitle" hidden>
                 <header class="page-header"><div><p class="eyebrow">EXECUTION HISTORY</p><h2 id="reportsTitle">Reports</h2><p>Each completed, failed, or cancelled test-case run is recorded here.</p></div><button class="btn-small" onclick="loadReports()">Refresh</button></header>
-                <section class="content-card reports-card"><div class="report-table-header"><span>Test case</span><span>Team</span><span>Status</span><span>Steps</span><span>Cost</span><span>Run time</span><span>Started</span></div><div id="reportsList" class="reports-list"><p class="empty-hint">No reports yet</p></div></section>
-                <section id="reportDetail" class="content-card report-detail" aria-live="polite" hidden><header class="report-detail-header"><div><p class="eyebrow">RUN LOG</p><h3 id="reportDetailTitle">Execution report</h3><p id="reportDetailMeta" class="section-subtitle"></p></div><button class="btn-small" type="button" onclick="closeReportDetail()">Close</button></header><p id="reportDetailMessage" class="report-detail-message"></p><div id="reportLogContainer" class="report-log-container"></div></section>
+                <section class="content-card reports-card">
+                    <div class="report-table-header"><span>Test case</span><details id="reportTeamFilter" class="report-team-filter"><summary>Team <span id="reportTeamFilterSummary">All teams</span></summary><div class="report-team-options"><label><input id="reportAllTeams" type="checkbox" checked onchange="selectAllReportTeams(this.checked)" /> All teams</label><div id="reportTeamOptions"></div></div></details><span>Status</span><span>Steps</span><span>Cost</span><span>Run time</span><span>Started</span></div>
+                    <div id="reportsList" class="reports-list"><p class="empty-hint">No reports yet</p></div>
+                </section>
             </section>
 
             <section id="agentView" class="page-view agent-page" aria-label="Agent workspace" hidden>
@@ -81,7 +83,7 @@
                                         </div>
                                         <button id="expandMachinePanel" class="machine-expand-trigger" type="button" onclick="setMachinePanelExpanded(true)" aria-controls="expandedMachinePanel" aria-expanded="false" aria-label="Expand remote machine view"></button>
                                     </aside>
-                                    <aside id="usagePanel" class="usage-panel" aria-label="Usage details"><div class="section-header"><h3>Usage</h3></div><div class="current-cost"><span>Current cost</span><strong id="currentCostValue">$0.000000</strong></div><div id="usageContainer" class="usage-container"><p class="empty-hint">No usage yet</p></div></aside>
+                                    <aside id="usagePanel" class="usage-panel" aria-label="Usage details"><div class="section-header"><h3>Usage</h3></div><div class="current-cost"><span>Current cost</span><strong id="currentCostValue">$0.000000</strong><div id="currentTokenUsage" class="current-token-usage">Input: 0 · Cached (in Input): 0 · Output: 0 · Total: 0 tokens</div></div><div id="usageContainer" class="usage-container"><p class="empty-hint">No usage yet</p></div></aside>
                                     <div id="usageResizeHandle" class="usage-resize-handle" role="separator" aria-label="Resize Usage and Execution Steps" aria-orientation="horizontal" tabindex="0"></div>
                                     <aside id="executionStepsPanel" class="steps-panel"><div class="section-header"><h3>📌 Execution Steps</h3></div><div id="stepsContainer" class="steps-container"><p class="empty-hint">No steps executed yet</p></div></aside>
                                 </div>
@@ -92,6 +94,10 @@
             </section>
         </main>
     </div>
+    <dialog id="reportDetail" class="modal-card report-detail" aria-labelledby="reportDetailTitle" oncancel="reportDetailGeneration++" onkeydown="if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeReportDetail(); }">
+        <header class="report-detail-header"><div><p class="eyebrow">RUN LOG</p><h3 id="reportDetailTitle">Execution report</h3><p id="reportDetailMeta" class="section-subtitle"></p></div><button class="btn-small" type="button" onclick="closeReportDetail()" autofocus>Close</button></header>
+        <div aria-live="polite"><p id="reportDetailMessage" class="report-detail-message"></p><div id="reportLogContainer" class="report-log-container"></div></div>
+    </dialog>
     <div id="testCaseEditor" class="modal-backdrop" hidden>
         <form class="modal-card" onsubmit="saveTestCaseEdit(event)" aria-labelledby="testCaseEditorTitle">
             <div class="modal-header"><div><p class="eyebrow">TEST CASE</p><h3 id="testCaseEditorTitle">Edit test case</h3></div><button class="btn-small" type="button" onclick="closeTestCaseEditor()">Close</button></div>
@@ -165,7 +171,7 @@
         </form>
         <section class="existing-models" aria-labelledby="existingModelsTitle"><div class="section-header"><h4 id="existingModelsTitle">Existing models</h4><button id="refreshModels" class="btn-small" type="button">Refresh</button></div><ul id="existingModelsList"></ul></section>
     </dialog>
-    <script src="/static/js/model-manager.js?v=3"></script>
-    <script src="/static/js/app.js?v=57"></script>
+    <script src="/static/js/model-manager.js?v=4"></script>
+    <script src="/static/js/app.js?v=62"></script>
 </body>
 </html>
