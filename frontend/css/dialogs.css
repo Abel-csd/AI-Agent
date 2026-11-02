@@ -1,0 +1,75 @@
+/* Shared modal content and confirmation dialogs.
+ * Loaded after model-manager.css to preserve the existing modal input
+ * font shorthand; loaded before page-specific dialog overrides. */
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：弹窗顶部标题与关闭按钮区（顶部标题栏）；弹窗底部取消、保存或删除按钮区。 */
+.modal-header,
+.modal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：弹窗顶部标题与关闭按钮区（顶部标题栏）。 */
+.modal-header {
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 12px;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：弹窗顶部标题与关闭按钮区（顶部标题栏、标题文字）。 */
+.modal-header h3 {
+    font-size: 1.05rem;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：各类编辑与确认弹窗的公共外框（字段标签）。 */
+.modal-card label {
+    color: var(--text-secondary);
+    font-size: 0.82rem;
+    font-weight: 600;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：各类编辑与确认弹窗的公共外框（多行编辑框）。 */
+.modal-card textarea {
+    min-height: 180px;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：各类编辑与确认弹窗的公共外框（输入框）。 */
+.modal-card input {
+    width: 100%;
+    padding: 10px 12px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font: inherit;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：各类编辑与确认弹窗的公共外框（获得焦点、输入框）。 */
+.modal-card input:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：弹窗底部取消、保存或删除按钮区。 */
+.modal-actions {
+    justify-content: flex-end;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：删除确认中的风险提示文字。 */
+.delete-dialog-copy {
+    color: var(--text-secondary);
+    font-size: 0.86rem;
+}
+
+/* 公共弹窗：标题、表单、底部按钮与删除确认：删除确认中的目标名称或任务描述。 */
+.delete-dialog-description {
+    padding: 11px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font-size: 0.84rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}

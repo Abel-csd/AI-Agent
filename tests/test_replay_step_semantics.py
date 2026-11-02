@@ -117,7 +117,7 @@ class ReplayStepSemanticsTests(unittest.TestCase):
         self.assertIn("Find Results pane is NOT sufficient", prompt)
         self.assertIn("CURRENT screenshot", prompt)
 
-    def test_saved_navigation_criterion_roundtrips_to_replay_without_historical_evidence(self):
+    def test_saved_navigation_sends_current_and_original_expected(self):
         task = 'Please open Visual Studio and test "Find in Files" tool.'
         expected = (
             "Program.cs receives focus at the Hello World match on line 1, "
@@ -129,7 +129,7 @@ class ReplayStepSemanticsTests(unittest.TestCase):
             "action_raw": {"type": "double_click", "x": 253, "y": 929},
             "purpose": "Navigate from the search result to its source.",
             "expected_outcome": expected,
-            "observed_outcome": "HISTORICAL: editor gained focus at line 1, character 20.",
+            "observed_outcome": "Program.cs has focus with the caret at the Hello World match on line 1.",
             "source_call_id": "call-navigation",
             "observation_response_id": "response-observation",
         }
@@ -140,7 +140,8 @@ class ReplayStepSemanticsTests(unittest.TestCase):
             cached = find_matching_task(task, "shared")
         self.assertIsNotNone(cached)
         saved_step = cached["steps"][0]
-        self.assertEqual(saved_step["expected_outcome"], expected)
+        self.assertEqual(saved_step["expected_outcome"], step["observed_outcome"])
+        self.assertEqual(saved_step["original_expected_outcome"], expected)
         self.assertEqual(saved_step["observed_outcome"], step["observed_outcome"])
         self.assertEqual(saved_step["action_raw"]["actions"], [step["action_raw"]])
 
@@ -151,10 +152,60 @@ class ReplayStepSemanticsTests(unittest.TestCase):
             result = asyncio.run(replay.replay_steps(cached["steps"], task_description=task))
         self.assertTrue(result["ok"])
         prompt = self.create.await_args.kwargs["input"][0]["content"][0]["text"]
-        self.assertIn(f"Required observable outcome: {expected}", prompt)
+        self.assertIn(f"Required observable outcome: {step['observed_outcome']}", prompt)
         self.assertIn(task, prompt)
-        self.assertNotIn("HISTORICAL", prompt)
+        self.assertIn(f"Original Expected (historical): {expected}", prompt)
         self.executor.execute.assert_awaited_once()
+
+    def test_both_expectations_are_sent_on_every_verification_retry(self):
+        replay = self.make_replay(SimpleNamespace(usage=None, output=[
+            SimpleNamespace(type="text", text="NO: still loading"),
+        ]))
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()):
+            result = asyncio.run(replay.replay_steps([{
+                "action_type": "click", "action_raw": {"type": "click", "x": 10, "y": 20},
+                "expected_outcome": "Updated result is visible",
+                "original_expected_outcome": "Original result is visible",
+                "observed_outcome": "UNRELATED OLD OBSERVATION",
+            }]))
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.create.await_count, 2)
+        for call in self.create.await_args_list:
+            prompt = call.kwargs["input"][0]["content"][0]["text"]
+            self.assertIn("Required observable outcome: Updated result is visible", prompt)
+            self.assertIn("Original Expected (historical): Original result is visible", prompt)
+            self.assertNotIn("UNRELATED OLD OBSERVATION", prompt)
+
+    def test_prompt_uses_history_as_reference_without_overriding_current_expected(self):
+        prompt = step_verify_prompt(
+            "Click", expected_outcome="Updated requirement",
+            original_expected_outcome="Historical requirement",
+        )
+        self.assertIn("Required observable outcome: Updated requirement", prompt)
+        self.assertIn("Original Expected (historical): Historical requirement", prompt)
+        self.assertIn("current Expected takes precedence", prompt)
+        self.assertIn("Use Original Expected to clarify", prompt)
+        self.assertIn("Never assume success from a previous run", prompt)
+
+    def test_empty_original_expected_omits_historical_section(self):
+        for original in ("", "   "):
+            with self.subTest(original=original):
+                prompt = step_verify_prompt("Click", original_expected_outcome=original)
+                self.assertNotIn("- Original Expected (historical):", prompt)
+
+    def test_wait_with_only_original_expected_is_verified(self):
+        replay = self.make_replay(SimpleNamespace(usage=None, output=[
+            SimpleNamespace(type="text", text="YES: source editor is ready"),
+        ]), action_type="wait")
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()):
+            result = asyncio.run(replay.replay_steps([{
+                "action_type": "wait", "action_raw": {"type": "wait"},
+                "original_expected_outcome": "Source editor is ready",
+            }]))
+        self.assertTrue(result["ok"])
+        self.create.assert_awaited_once()
+        prompt = self.create.await_args.kwargs["input"][0]["content"][0]["text"]
+        self.assertIn("Original Expected (historical): Source editor is ready", prompt)
 
     def test_explicit_selection_requirement_stays_strict_despite_caret_observation(self):
         replay = self.make_replay(SimpleNamespace(usage=None, output=[SimpleNamespace(

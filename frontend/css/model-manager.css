@@ -1,0 +1,406 @@
+/* Model picker, model editor and saved model list. */
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：任务配置区 Model 自定义选择器容器。 */
+.model-picker {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：显示当前模型名称的下拉触发按钮（按钮）。 */
+.model-picker-button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 8px 11px;
+    min-height: 36px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：显示当前模型名称的下拉触发按钮（按钮、行内文字）。 */
+.model-picker-button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：显示当前模型名称的下拉触发按钮（装饰箭头、状态标签或拖拽条伪元素、按钮）。 */
+.model-picker-button::after {
+    content: "";
+    width: 7px;
+    height: 7px;
+    flex-shrink: 0;
+    border-right: 1.5px solid var(--text-secondary);
+    border-bottom: 1.5px solid var(--text-secondary);
+    transform: rotate(45deg);
+    margin: -4px 2px 0 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：显示当前模型名称的下拉触发按钮（鼠标悬停、按钮）；显示当前模型名称的下拉触发按钮（菜单展开、按钮）。 */
+.model-picker-button:hover,
+.model-picker-button[aria-expanded="true"] {
+    border-color: var(--accent-blue);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：显示当前模型名称的下拉触发按钮（键盘焦点、按钮）。 */
+.model-picker-button:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Model 按钮展开的模型选择菜单。 */
+.model-picker-menu {
+    position: fixed;
+    z-index: 30;
+    padding: 5px;
+    overflow-y: auto;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Model 按钮展开的模型选择菜单（通过 hidden 隐藏）。 */
+.model-picker-menu[hidden] {
+    display: none;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型选择菜单中的单个模型选项。 */
+.model-picker-option {
+    display: block;
+    width: 100%;
+    padding: 9px 12px;
+    color: var(--text-secondary);
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.82rem;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型选择菜单中的单个模型选项（鼠标悬停）；模型选择菜单中的单个模型选项（获得焦点）。 */
+.model-picker-option:hover,
+.model-picker-option:focus {
+    outline: none;
+    color: var(--text-primary);
+    background: var(--bg-hover);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型选择菜单中的单个模型选项（当前所选模型）。 */
+.model-picker-option[aria-selected="true"] {
+    color: var(--accent-blue);
+    background: rgba(79, 143, 247, 0.12);
+    box-shadow: inset 2px 0 var(--accent-blue);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型选择菜单中的单个模型选项（禁用）。 */
+.model-picker-option:disabled {
+    color: var(--text-muted);
+    cursor: default;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型菜单底部 Custom Model 新增入口。 */
+.model-picker-custom {
+    margin-top: 5px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+    border-radius: 0;
+    color: var(--accent-green);
+}
+
+/* The editor builds on the shared modal shell in components.css. */
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Custom Model 模型管理弹窗。 */
+.model-manager {
+    margin: auto;
+    width: min(720px, calc(100% - 24px));
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    color: var(--text-primary);
+    border-radius: 8px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Custom Model 模型管理弹窗（弹窗关闭时隐藏）。 */
+.model-manager:not([open]) {
+    display: none;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Custom Model 模型管理弹窗（弹窗背后遮罩）。 */
+.model-manager::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：弹窗顶部标题与关闭按钮区（顶部标题栏）。 */
+.model-manager .modal-header {
+    flex-shrink: 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型弹窗顶部操作结果或错误提示。 */
+.model-manager-status {
+    font-size: 0.82rem;
+    color: var(--accent-green);
+    overflow-wrap: anywhere;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型弹窗顶部操作结果或错误提示（无提示内容时）。 */
+.model-manager-status:empty {
+    display: none;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型弹窗顶部操作结果或错误提示（错误状态）。 */
+.model-manager-status.is-error {
+    color: var(--accent-red);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格。 */
+.model-fields {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px 16px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格（字段标签）。 */
+.model-fields label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格（输入框）；模型参数与 Token pricing 字段网格（下拉字段）。 */
+.model-fields input,
+.model-fields select {
+    min-width: 0;
+    width: 100%;
+    height: 40px;
+    font-size: 0.85rem;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格（禁用、输入框）；模型参数与 Token pricing 字段网格（禁用、下拉字段）。 */
+.model-fields input:disabled,
+.model-fields select:disabled {
+    opacity: 0.45;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型弹窗中的整行字段（Endpoint、Key 等）。 */
+.model-field-wide {
+    grid-column: 1 / -1;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 密钥输入框与按住显示按钮的组合控件。 */
+.model-key-field {
+    display: flex;
+    margin-top: 6px;
+    position: relative;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 密钥输入框与按住显示按钮的组合控件（输入框）。 */
+.model-key-field input {
+    padding-right: 48px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 输入框的浏览器原生显示密钥控件（隐藏浏览器自带的密钥显示按钮）。 */
+#customModelKey::-ms-reveal {
+    display: none;
+}
+
+/* The reveal button overlays the input; input padding reserves its hit area. */
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 输入框右侧按住显示密钥的眼睛按钮。 */
+.model-key-reveal {
+    position: absolute;
+    right: 1px;
+    top: 1px;
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 38px;
+    border: 0;
+    border-left: 1px solid var(--border-color);
+    border-radius: 0 7px 7px 0;
+    background: transparent;
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 输入框右侧按住显示密钥的眼睛按钮（图片元素）。 */
+.model-key-reveal img {
+    filter: invert(0.8);
+    pointer-events: none;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 输入框右侧按住显示密钥的眼睛按钮（鼠标悬停）；Key 输入框右侧按住显示密钥的眼睛按钮（按住显示密钥）。 */
+.model-key-reveal:hover,
+.model-key-reveal[aria-pressed="true"] {
+    background: var(--bg-hover);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Key 输入框右侧按住显示密钥的眼睛按钮（键盘焦点）。 */
+.model-key-reveal:focus-visible {
+    outline: 2px solid var(--accent-blue);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Token pricing 价格设置折叠区。 */
+.model-pricing {
+    margin: 16px 0;
+    font-size: 0.82rem;
+    color: var(--text-secondary);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Token pricing 价格设置折叠区（可点击的折叠标题）。 */
+.model-pricing summary {
+    cursor: pointer;
+    padding: 4px 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格。 */
+.model-pricing .model-fields {
+    margin-top: 10px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：弹窗底部 Existing models 已有模型区。 */
+.existing-models {
+    border-top: 1px solid var(--border-color);
+    padding-top: 14px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：弹窗底部 Existing models 已有模型区（标题文字）。 */
+.existing-models h4 {
+    font-size: 0.9rem;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：New model/Edit model 标题与新增按钮区。 */
+.model-editor-heading {
+    margin-bottom: 12px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：New model/Edit model 标题与新增按钮区（标题文字）。 */
+.model-editor-heading h4 {
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：New model/Edit model 标题与新增按钮区（按钮）。 */
+.model-editor-heading button {
+    flex-shrink: 0;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 列表中可点击编辑的模型名称（下拉字段）。 */
+.model-edit-select {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    text-align: left;
+    font: inherit;
+    color: var(--text-primary);
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 列表中可点击编辑的模型名称（鼠标悬停、禁用、下拉字段）；Existing models 列表中可点击编辑的模型名称（键盘焦点、下拉字段）。 */
+.model-edit-select:hover:not(:disabled),
+.model-edit-select:focus-visible {
+    background: var(--bg-hover);
+    outline: 1px solid var(--accent-blue);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（正在编辑的选中项、列表项）。 */
+#existingModelsList li.is-selected {
+    background: rgba(79, 143, 247, 0.08);
+    box-shadow: inset 2px 0 var(--accent-blue);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 列表中可点击编辑的模型名称（禁用、下拉字段）。 */
+.model-manager .model-edit-select:disabled {
+    opacity: 1;
+    cursor: default;
+    color: var(--text-secondary);
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表。 */
+#existingModelsList {
+    list-style: none;
+    max-height: 210px;
+    overflow-y: auto;
+    margin-top: 8px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（列表项）。 */
+#existingModelsList li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-color);
+    font-size: 0.82rem;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（第一个子元素、列表项）。 */
+#existingModelsList li > div:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（强调文字或金额）；Existing models 可滚动模型列表（小号说明文字）。 */
+#existingModelsList strong,
+#existingModelsList small {
+    display: block;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（小号说明文字）。 */
+#existingModelsList small {
+    color: var(--text-muted);
+    margin-top: 3px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：已有模型行右侧的操作按钮组。 */
+.model-row-actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: 6px;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：Custom Model 模型管理弹窗（禁用、按钮）。 */
+.model-manager button:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+/* Agent 页面：Model 选择器与 Custom Model 弹窗：(max-width: 520px) 响应式布局适配。 */
+@media (max-width: 520px) {
+    /* Agent 页面：Model 选择器与 Custom Model 弹窗：Custom Model 模型管理弹窗；适配 (max-width: 520px)。 */
+    .model-manager {
+        padding: 16px;
+    }
+
+    /* Agent 页面：Model 选择器与 Custom Model 弹窗：模型参数与 Token pricing 字段网格；适配 (max-width: 520px)。 */
+    .model-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* Agent 页面：Model 选择器与 Custom Model 弹窗：Existing models 可滚动模型列表（列表项）；适配 (max-width: 520px)。 */
+    #existingModelsList li {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+
+    /* Agent 页面：Model 选择器与 Custom Model 弹窗：已有模型行右侧的操作按钮组；适配 (max-width: 520px)。 */
+    .model-row-actions {
+        align-self: flex-end;
+    }
+}

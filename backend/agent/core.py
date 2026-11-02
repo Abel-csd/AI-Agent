@@ -11,9 +11,9 @@ run_task is decomposed into four focused phase modules:
 Supporting concerns:
   model_strategy.py    — CUA / GPT-5.4 strategy classes (add new models here)
   client.py            — Azure OpenAI client factory
-  prompt.py            — System prompt
+  prompt/              — System prompts
   screenshot.py        — Screen capture utilities
-  helpers.py           — Action serialization / description helpers
+  action_serializer.py — Action serialization / description helpers
   cost_tracker.py      — Cost accumulation and reporting
   execution_context.py — Shared execution state dataclass
 """
@@ -34,7 +34,8 @@ from backend.agent.phase_cache import run_cache_phase
 from backend.agent.phase_analysis import run_analysis_phase
 from backend.agent.phase_planning import run_planning_phase
 from backend.agent.phase_execution import run_execution_phase
-from backend.agent.replay_progress import recording_metadata
+from backend.agent.replay_progress import finalize_recovered_recording, recording_metadata
+from backend.agent.task_memory import count_execution_steps
 
 logger = logging.getLogger(__name__)
 
@@ -111,10 +112,6 @@ class ComputerUseAgent:
         self._cancelled = True
         logger.info("Task cancellation requested")
 
-    @property
-    def is_cancelled(self) -> bool:
-        return self._cancelled
-
     def replay_recording_metadata(self) -> dict:
         """Also available to the controller when forced cancellation interrupts awaits."""
         ctx = getattr(self, "_execution_context", None)
@@ -126,6 +123,11 @@ class ComputerUseAgent:
             response_chain_images=ctx.response_chain_images,
             context_rollovers=ctx.context_rollovers,
         )
+
+    def execution_type(self) -> str:
+        """Keep the execution path available even after forced cancellation."""
+        ctx = getattr(self, "_execution_context", None)
+        return ctx.execution_type if ctx is not None else "full_ai"
 
     def cost_summary(self) -> dict:
         """Preserve incurred usage even when cancellation interrupts the task."""
@@ -151,9 +153,13 @@ class ComputerUseAgent:
         max_iterations: int = None,
         max_retries: int = None,
         team_id: str = "shared",
+        test_case_id: str = "",
     ) -> dict:
         """
         Execute a user task by delegating to four focused phase modules.
+
+        ``start_url`` is a legacy no-op retained for keyword and positional
+        caller compatibility; navigation belongs in the task instructions.
 
         Returns
         -------
@@ -169,6 +175,7 @@ class ComputerUseAgent:
             mode=self._mode,
             team_id=team_id,
             optimized_task=task,
+            test_case_id=test_case_id,
         )
         cost_tracker = CostTracker()
         self._cost_tracker = cost_tracker
@@ -180,7 +187,7 @@ class ComputerUseAgent:
             await notify("complete", {
                 "success": False,
                 "message": "Task cancelled by user",
-                "total_steps": len(ctx.successful_steps),
+                "total_steps": count_execution_steps(ctx.successful_steps),
                 "total_cost_usd": cost_tracker.total_cost_usd,
             })
             return {
@@ -280,6 +287,8 @@ class ComputerUseAgent:
                     })
 
             task_succeeded = ctx.final_verdict in {"COMPLETE", "PASS"}
+            if task_succeeded:
+                finalize_recovered_recording(ctx)
             verdict_message = {
                 "COMPLETE": "Task execution complete",
                 "PASS": "Task completed with PASS verdict",
@@ -287,40 +296,23 @@ class ComputerUseAgent:
                 "BLOCKED": "Task stopped with BLOCKED verdict",
             }.get(ctx.final_verdict, "Task stopped without a final verdict")
 
-            if task_succeeded:
-                await notify("complete", {
-                    "success": True,
-                    "message": verdict_message,
-                    "total_steps": len(ctx.successful_steps),
-                    "total_cost_usd": cost_tracker.total_cost_usd,
-                })
-                return {
-                    "success": True,
-                    "steps": ctx.successful_steps,
-                    "replay_recording": self.replay_recording_metadata(),
-                    "message": verdict_message,
-                    "total_cost_usd": cost_tracker.total_cost_usd,
-                    "cost_details": cost_tracker.cost_details,
-                    "from_cache": False,
-                    "optimized_task": ctx.optimized_task,
-                }
-            else:
-                await notify("complete", {
-                    "success": False,
-                    "message": verdict_message,
-                    "total_steps": len(ctx.successful_steps),
-                    "total_cost_usd": cost_tracker.total_cost_usd,
-                })
-                return {
-                    "success": False,
-                    "steps": ctx.successful_steps,
-                    "replay_recording": self.replay_recording_metadata(),
-                    "message": verdict_message,
-                    "total_cost_usd": cost_tracker.total_cost_usd,
-                    "cost_details": cost_tracker.cost_details,
-                    "from_cache": False,
-                    "optimized_task": ctx.optimized_task,
-                }
+            # Both verdict paths retain the same usage and replay evidence.
+            await notify("complete", {
+                "success": task_succeeded,
+                "message": verdict_message,
+                "total_steps": count_execution_steps(ctx.successful_steps),
+                "total_cost_usd": cost_tracker.total_cost_usd,
+            })
+            return {
+                "success": task_succeeded,
+                "steps": ctx.successful_steps,
+                "replay_recording": self.replay_recording_metadata(),
+                "message": verdict_message,
+                "total_cost_usd": cost_tracker.total_cost_usd,
+                "cost_details": cost_tracker.cost_details,
+                "from_cache": False,
+                "optimized_task": ctx.optimized_task,
+            }
 
         except Exception as e:
             logger.exception("Task execution error")

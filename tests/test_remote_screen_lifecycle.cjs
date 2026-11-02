@@ -16,6 +16,8 @@ function harness({ frameCallbacks = true } = {}) {
     const image = { ...node(), hidden: true, isConnected: true, dataset: { workerId: 'worker', frameObjectUrl: 'blob:last-frame' } };
     const listeners = new Map();
     const callbacks = [];
+    const uiNodes = new Map();
+    const storage = new Map();
     const video = {
         ...node(), hidden: false, isConnected: true, srcObject: {}, readyState: 2,
         currentTime: 10, paused: false,
@@ -40,6 +42,7 @@ function harness({ frameCallbacks = true } = {}) {
     }
     const context = vm.createContext({
         console, Map, Set, Promise, AbortController,
+        sessionStorage: { getItem: key => storage.get(key) || null, setItem: (key, value) => storage.set(key, value) },
         crypto: { randomUUID: () => `peer-${++nextId}` },
         CSS: { escape: (s) => s }, HTMLMediaElement: { HAVE_CURRENT_DATA: 2 },
         RTCPeerConnection: Peer, WebSocket: { OPEN: 1 },
@@ -51,7 +54,15 @@ function harness({ frameCallbacks = true } = {}) {
         document: {
             hidden: false,
             querySelector: (selector) => selector === '#machineScreenGrid' ? grid : node(),
-            getElementById: () => ({ hidden: false }),
+            getElementById: (id) => {
+                if (!uiNodes.has(id)) uiNodes.set(id, {
+                    hidden: false, value: '', textContent: '',
+                    focus() { this.focused = true; },
+                    setCustomValidity(value) { this.validationMessage = value; },
+                    reportValidity() { this.reported = true; },
+                });
+                return uiNodes.get(id);
+            },
             addEventListener() {},
         },
         setTimeout: (fn, delay) => { const id = ++nextId; timers.set(id, { fn, delay }); return id; },
@@ -69,6 +80,7 @@ function harness({ frameCallbacks = true } = {}) {
         workers = [{ worker_id: 'worker', capabilities: ['webrtc'] }];
         renderMachineScreens = () => {};
         showInitialMachineFrame = async () => {};
+        const realUpdateTaskControls = updateTaskControls;
         updateTaskControls = setWorkerStatus = addWorkerLog = stopConversationIdleIndicator = () => {};
         loadSavedTasks = loadReports = () => {};
     `);
@@ -83,7 +95,7 @@ function harness({ frameCallbacks = true } = {}) {
         peers.at(-1).ontrack({ streams: [{}], track: { addEventListener: (name, fn) => { events[name] = fn; } } });
         return events;
     };
-    return { run, timers, fire, peers, sent, channels, video, image, listeners, callbacks, track };
+    return { run, timers, fire, peers, sent, channels, video, image, listeners, callbacks, track, uiNodes, storage };
 }
 
 test('media teardown shows the last screenshot instead of a source-less video', () => {
@@ -172,6 +184,74 @@ test('healthy playback without video-frame callbacks does not reconnect', async 
     // No progress during the next watchdog window must still recover.
     h.fire(h.run('remoteFrameWatchdog'));
     assert.ok(h.run('streamRecoveryTimer'));
+});
+
+test('identity prompt rejects blank names and remembers a confirmed name for reloads', () => {
+    const h = harness();
+    h.run('let connections = 0; connectWebSocket = () => { connections++; }; initializeIdentity()');
+    assert.equal(h.uiNodes.get('identityDialog').hidden, false);
+    assert.equal(h.uiNodes.get('identityName').focused, true);
+    assert.equal(h.run('connections'), 0);
+    h.run("document.getElementById('identityName').value = '   '; confirmIdentity({preventDefault() {}})");
+    assert.equal(h.run('currentUserName'), '');
+    assert.equal(h.run('connections'), 0);
+    h.run("document.getElementById('identityName').value = '  Alice  '; confirmIdentity({preventDefault() {}})");
+    assert.equal(h.storage.get('agentUserName'), 'Alice');
+    assert.equal(h.uiNodes.get('currentUserName').textContent, 'Alice');
+    assert.equal(h.uiNodes.get('identityDialog').hidden, true);
+    assert.equal(h.run('connections'), 1);
+    h.run("currentUserName = ''; initializeIdentity()");
+    assert.equal(h.run('currentUserName'), 'Alice');
+    assert.equal(h.run('connections'), 2);
+});
+
+test('busy labels include the manual owner and stop controls stay disabled for other names', () => {
+    const h = harness();
+    h.run("renderWorkerTargets = () => {}; currentUserName = 'Bob'; handleWorkerOccupancy({worker_id: 'worker', busy: true, control_mode: 'manual', owner_name: '<Alice>'})");
+    assert.equal(h.run('workerStatusLabel(workers[0])'), '<Alice> · Busy');
+    h.run('realUpdateTaskControls()');
+    assert.equal(h.run('manualControlButton.disabled'), true);
+    h.run("manualControlWorkerId = 'worker'; realUpdateTaskControls()");
+    assert.equal(h.run('manualControlButton.disabled'), false);
+    h.run("handleWorkerOccupancy({worker_id: 'worker', busy: true, control_mode: 'task', owner_name: 'Alice'}); realUpdateTaskControls()");
+    assert.equal(h.run('btnStop.disabled'), true);
+    h.run("currentUserName = 'Alice'; realUpdateTaskControls()");
+    assert.equal(h.run('btnStop.disabled'), false);
+    h.run("currentUserName = ''; realUpdateTaskControls()");
+    assert.equal(h.run('btnStop.disabled'), true);
+});
+
+test('task occupancy permits the same name to stop but blocks a different name', () => {
+    const h = harness();
+    h.run("currentUserName = 'Bob'; handleWorkerOccupancy({worker_id: 'worker', busy: true, control_mode: 'task', owner_name: 'Alice'})");
+    assert.equal(h.run("activeWorkerIds.has('worker')"), true);
+    assert.equal(h.run("occupiedWorkerIds.has('worker')"), false);
+    assert.equal(h.run("canStopWorker('worker')"), false);
+    assert.equal(h.run('workerStatusLabel(workers[0])'), 'Alice · Running');
+    h.run('stopTask()');
+    assert.equal(h.sent.length, 0);
+    h.run("currentUserName = 'Alice'; stopTask()");
+    assert.deepEqual(JSON.parse(JSON.stringify(h.sent.at(-1))), {action: 'stop_task', user_name: 'Alice', target_worker_ids: ['worker']});
+    h.run("handleWorkerOccupancy({worker_id: 'worker', busy: false})");
+    assert.equal(h.run("activeWorkerIds.has('worker')"), false);
+    assert.equal(h.run("canStopWorker('worker')"), false);
+    assert.equal(h.run('workerStatusLabel(workers[0])'), 'Free');
+});
+
+test('worker refresh restores running task controls after reconnect and clears finished tasks', async () => {
+    const h = harness();
+    h.run(`setManualControlState = () => {}; currentUserName = 'Alice';
+        fetch = async () => ({ok: true, json: async () => ({workers: [{
+            worker_id: 'worker', busy: true, control_mode: 'task', status: 'running', owner_name: 'Alice'
+        }]})});`);
+    await h.run('loadWorkers({retryEmpty: false})');
+    assert.equal(h.run("activeWorkerIds.has('worker')"), true);
+    assert.equal(h.run("canStopWorker('worker')"), true);
+    h.run(`fetch = async () => ({ok: true, json: async () => ({workers: [{
+        worker_id: 'worker', busy: false, control_mode: null, status: 'free'
+    }]})});`);
+    await h.run('loadWorkers({retryEmpty: false})');
+    assert.equal(h.run("activeWorkerIds.has('worker')"), false);
 });
 
 test('task completion and lease release preserve an active peer and video', async () => {

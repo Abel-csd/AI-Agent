@@ -1,0 +1,415 @@
+/* Worker targets, preview surfaces and expanded screen controls. */
+
+/* Agent 页面：目标机器列表与远端画面：左侧 Target machines 选择区。 */
+.machine-target-section {
+    margin: 12px 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Agent 页面：目标机器列表与远端画面：列表或面板的标题栏（顶部标题栏）。 */
+.machine-target-section .section-header {
+    margin-bottom: 8px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：左侧 Target machines 选择区（字段标签）。 */
+.machine-target-section label {
+    margin-bottom: 0;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器列表滚动容器。 */
+.machine-target-list {
+    display: grid;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+}
+
+/* selected/running/occupied/free are assigned dynamically by the worker UI. */
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮。 */
+.machine-target-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font: inherit;
+    font-size: .8rem;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .16s ease, background .16s ease, box-shadow .16s ease;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（鼠标悬停）。 */
+.machine-target-item:hover {
+    border-color: rgba(79, 143, 247, .55);
+    background: rgba(79, 143, 247, .08);
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（已选中）。 */
+.machine-target-item.selected {
+    color: var(--text-primary);
+    border-color: var(--accent-blue);
+    background: rgba(79, 143, 247, .16);
+    box-shadow: inset 3px 0 0 var(--accent-blue), 0 0 0 1px rgba(79, 143, 247, .12);
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（装饰箭头、状态标签或拖拽条伪元素）。 */
+.machine-target-item.running::after {
+    content: "Running";
+    margin-left: auto;
+    color: var(--accent-green);
+    font-size: .66rem;
+    font-weight: 700;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（装饰箭头、状态标签或拖拽条伪元素）。 */
+.machine-target-item.occupied::after {
+    content: "Busy";
+    margin-left: auto;
+    color: var(--accent-yellow);
+    font-size: .66rem;
+    font-weight: 700;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（装饰箭头、状态标签或拖拽条伪元素）。 */
+.machine-target-item.free::after {
+    content: "Free";
+    margin-left: auto;
+    color: var(--accent-green);
+    font-size: .66rem;
+    font-weight: 700;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（键盘焦点）。 */
+.machine-target-item:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 2px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：目标机器选择按钮（小号说明文字）。 */
+.machine-target-item small {
+    display: block;
+    color: var(--text-muted);
+    margin-top: 2px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面卡片网格。 */
+.machine-screen-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 8px;
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    overflow: auto;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面卡片网格（仅显示一台机器）。 */
+.machine-screen-grid.single-machine {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片。 */
+.machine-screen-card {
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: #090b10;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    overflow: hidden;
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（顶部标题栏）。 */
+.machine-screen-card header {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 10px;
+    font-size: .8rem;
+    background: var(--bg-tertiary);
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（小号说明文字）。 */
+.machine-screen-card small {
+    color: var(--text-muted);
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（图片元素）；单台远端机器的画面卡片（视频元素）。 */
+.machine-screen-card img,
+.machine-screen-card video {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（通过 hidden 隐藏、图片元素）；单台远端机器的画面卡片（通过 hidden 隐藏、视频元素）。 */
+.machine-screen-card img[hidden],
+.machine-screen-card video[hidden] {
+    display: none;
+}
+
+/* Expanded preview and the transition between compact and expanded surfaces. */
+/* Agent 页面：目标机器列表与远端画面：展开后的远端画面区域。 */
+.screenshot-area {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面面板（顶部工具栏与大画面）（通过 hidden 隐藏）；Usage 上方的小尺寸远端预览面板（通过 hidden 隐藏）；展开画面与 AI Conversation 之间的高度拖拽条（通过 hidden 隐藏）。 */
+.expanded-machine-panel[hidden],
+.compact-machine-panel[hidden],
+.log-resize-handle[hidden] {
+    display: none;
+}
+
+/* The temporary expansion clone must not intercept pointer input. */
+/* Agent 页面：目标机器列表与远端画面：画面展开/收起动画使用的临时画面副本。 */
+.machine-screen-transition-clone {
+    position: fixed;
+    z-index: 1000;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    pointer-events: none;
+    transform-origin: top left;
+    background: #000;
+    box-shadow: 0 18px 52px rgba(0, 0, 0, .45);
+    will-change: transform, border-radius;
+}
+
+/* The collapsed preview gives the conversation the remaining height;
+   !important overrides the height set by the draggable resize handle. */
+/* Agent 页面：目标机器列表与远端画面：AI Conversation 标题与日志的整体区域。 */
+.machine-panel-collapsed .log-section {
+    flex: 1;
+    height: auto !important;
+    min-height: 0;
+    max-height: none;
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面顶部 Remote machine 工具栏（顶部标题栏）。 */
+.machine-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-secondary);
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面顶部 Remote machine 工具栏（顶部标题栏）。 */
+.machine-panel-header div {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面顶部 Remote machine 工具栏（顶部标题栏、小号说明文字）。 */
+.machine-panel-header small {
+    color: var(--text-muted);
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面工具栏右侧 Take Control、Collapse 按钮组（顶部标题栏）。 */
+.machine-panel-header .machine-panel-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面面板（顶部工具栏与大画面）。 */
+.expanded-machine-panel {
+    flex-direction: column;
+    padding: 0;
+}
+
+/* Agent 页面：目标机器列表与远端画面：预览画面在大小面板中的挂载容器。 */
+.expanded-machine-panel .machine-screen-mount {
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+}
+
+/* Agent 页面：目标机器列表与远端画面：无远端画面时的等待提示。 */
+.expanded-machine-panel .screenshot-placeholder {
+    display: grid;
+    place-content: center;
+    height: 100%;
+}
+
+/* Compact preview stays above usage and execution steps. */
+/* Agent 页面：目标机器列表与远端画面：Usage 上方的小尺寸远端预览面板。 */
+.compact-machine-panel {
+    position: relative;
+    flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: #090b10;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+}
+
+/* Agent 页面：目标机器列表与远端画面：Usage 上方的小尺寸远端预览面板（顶部标题栏）。 */
+.compact-machine-panel header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--bg-tertiary);
+    font-size: 0.74rem;
+}
+
+/* Agent 页面：目标机器列表与远端画面：Usage 上方的小尺寸远端预览面板（顶部标题栏）。 */
+.compact-machine-panel header div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* Agent 页面：目标机器列表与远端画面：Usage 上方的小尺寸远端预览面板（顶部标题栏、小号说明文字）。 */
+.compact-machine-panel header small {
+    color: var(--text-muted);
+    font-size: 0.64rem;
+}
+
+/* Agent 页面：目标机器列表与远端画面：小尺寸预览标题右侧的绿色 Live 指示点。 */
+.machine-live-indicator {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--accent-green);
+    box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+}
+
+/* Agent 页面：目标机器列表与远端画面：预览画面在大小面板中的挂载容器。 */
+.machine-screen-mount {
+    min-height: 0;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面焦点与鼠标键盘输入承载区。 */
+.machine-screen-viewport {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    background: #000;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面焦点与鼠标键盘输入承载区（手动控制模式）。 */
+.machine-screen-viewport.manual-control-active {
+    outline: 2px solid var(--accent-green);
+    outline-offset: -2px;
+    cursor: crosshair;
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（手动控制模式、图片元素）；单台远端机器的画面卡片（手动控制模式、视频元素）。 */
+.machine-screen-viewport.manual-control-active .machine-screen-card img,
+.machine-screen-viewport.manual-control-active .machine-screen-card video {
+    cursor: crosshair;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面焦点与鼠标键盘输入承载区（键盘焦点）。 */
+.machine-screen-viewport:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -2px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：展开画面工具栏中的 Take Control/释放控制按钮（已取得手动控制）。 */
+#manualControlButton.is-active {
+    border-color: var(--accent-red);
+    background: rgba(248, 113, 113, .16);
+    color: var(--accent-red);
+}
+
+/* Agent 页面：目标机器列表与远端画面：预览画面在大小面板中的挂载容器。 */
+.compact-machine-panel .machine-screen-mount {
+    aspect-ratio: 16 / 10;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面卡片网格。 */
+.compact-machine-panel .machine-screen-grid {
+    grid-template-columns: 1fr;
+    grid-auto-rows: minmax(110px, 1fr);
+    padding: 4px;
+    gap: 4px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：单台远端机器的画面卡片（顶部标题栏）。 */
+.compact-machine-panel .machine-screen-card header {
+    padding: 4px 6px;
+    font-size: 0.62rem;
+}
+
+/* Agent 页面：目标机器列表与远端画面：无远端画面时的等待提示。 */
+.compact-machine-panel .screenshot-placeholder {
+    display: grid;
+    place-content: center;
+    height: 100%;
+    padding: 12px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：无远端画面时的等待提示（第一个子元素、说明正文）。 */
+.compact-machine-panel .screenshot-placeholder p:first-child {
+    margin: 0 0 4px;
+    font-size: 1.35rem;
+}
+
+/* Agent 页面：目标机器列表与远端画面：远端画面等待提示等辅助文字。 */
+.compact-machine-panel .screenshot-placeholder .hint {
+    font-size: 0.68rem;
+}
+
+/* Agent 页面：目标机器列表与远端画面：覆盖小尺寸预览的展开按钮。 */
+.machine-expand-trigger {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+}
+
+/* Agent 页面：目标机器列表与远端画面：覆盖小尺寸预览的展开按钮（鼠标悬停）。 */
+.machine-expand-trigger:hover {
+    background: rgba(79, 143, 247, 0.07);
+}
+
+/* Agent 页面：目标机器列表与远端画面：覆盖小尺寸预览的展开按钮（键盘焦点）。 */
+.machine-expand-trigger:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: -3px;
+}
+
+/* Agent 页面：目标机器列表与远端画面：无远端画面时的等待提示。 */
+.screenshot-placeholder {
+    text-align: center;
+    color: var(--text-muted);
+}
+
+/* Agent 页面：目标机器列表与远端画面：无远端画面时的等待提示（第一个子元素、说明正文）。 */
+.screenshot-placeholder p:first-child {
+    font-size: 2rem;
+    margin-bottom: 8px;
+}

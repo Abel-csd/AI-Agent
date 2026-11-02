@@ -1,0 +1,288 @@
+/* Shared buttons, form controls, cards and modal shells. */
+
+/* 公共控件（多个页面复用）：标题下方辅助说明。 */
+.subtitle {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+}
+
+/* 公共控件（多个页面复用）：任务输入、用例描述与弹窗中的多行文本框。 */
+textarea {
+    width: 100%;
+    padding: 10px 12px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    resize: vertical;
+    transition: var(--transition);
+    font-family: inherit;
+}
+
+/* 公共控件（多个页面复用）：任务输入、用例描述与弹窗中的多行文本框（获得焦点）。 */
+textarea:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+    box-shadow: 0 0 0 2px rgba(79, 143, 247, 0.2);
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（下拉字段）。 */
+.model-select {
+    flex: 1;
+    padding: 6px 10px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（获得焦点、下拉字段）。 */
+.model-select:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（鼠标悬停、下拉字段）。 */
+.model-select:hover {
+    border-color: var(--accent-blue);
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（下拉字段）。 */
+.model-select {
+    color-scheme: dark;
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（通过 hidden 隐藏、下拉字段）。 */
+.model-select[hidden] {
+    display: none;
+}
+
+/* 公共控件（多个页面复用）：Team、模型和执行协议等原生下拉框（下拉字段）。 */
+.model-select option {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+/* 公共控件（多个页面复用）：主操作按钮：Start、创建、保存与 Take Control。 */
+.btn-primary {
+    width: 100%;
+    padding: 10px;
+    margin-top: 12px;
+    background: var(--accent-blue);
+    color: white;
+    border: none;
+    border-radius: var(--radius);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+/* 公共控件（多个页面复用）：主操作按钮：Start、创建、保存与 Take Control（鼠标悬停）。 */
+.btn-primary:hover {
+    background: #3d7de6;
+    transform: translateY(-1px);
+}
+
+/* 公共控件（多个页面复用）：主操作按钮：Start、创建、保存与 Take Control（禁用）。 */
+.btn-primary:disabled {
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+    cursor: not-allowed;
+    transform: none;
+}
+
+/* 公共控件（多个页面复用）：危险操作按钮：Stop 与删除确认。 */
+.btn-danger {
+    width: 100%;
+    padding: 10px;
+    margin-top: 8px;
+    background: transparent;
+    color: var(--accent-red);
+    border: 1px solid var(--accent-red);
+    border-radius: var(--radius);
+    font-size: 0.9rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+/* 公共控件（多个页面复用）：危险操作按钮：Stop 与删除确认（鼠标悬停）。 */
+.btn-danger:hover {
+    background: rgba(248, 113, 113, 0.1);
+}
+
+/* 公共控件（多个页面复用）：危险操作按钮：Stop 与删除确认（禁用）。 */
+.btn-danger:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+}
+
+/* 公共控件（多个页面复用）：小型按钮：Refresh、Close、Cancel 等（小号说明文字）。 */
+.btn-small {
+    padding: 4px 10px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    font-size: 0.75rem;
+    cursor: pointer;
+    transition: var(--transition);
+}
+
+/* 公共控件（多个页面复用）：小型按钮：Refresh、Close、Cancel 等（鼠标悬停、小号说明文字）。 */
+.btn-small:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+/* 公共控件（多个页面复用）：列表或面板的标题栏（顶部标题栏）。 */
+.section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+}
+
+/* 公共控件（多个页面复用）：列表或面板的标题栏（顶部标题栏、标题文字）。 */
+.section-header h3 {
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
+/* 公共控件（多个页面复用）：列表为空时的提示文本。 */
+.empty-hint {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+    text-align: center;
+    padding: 20px 0;
+}
+
+/* 公共控件（多个页面复用）：远端画面等待提示等辅助文字。 */
+.hint {
+    font-size: 0.85rem;
+}
+
+/* 公共控件（多个页面复用）：主操作按钮：Start、创建、保存与 Take Control（紧凑按钮）。 */
+.btn-primary.compact {
+    width: auto;
+    margin: 0;
+    padding: 9px 13px;
+    white-space: nowrap;
+}
+
+/* 公共控件（多个页面复用）：Teams、测试用例与 Reports 内容卡片外框。 */
+.content-card {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow);
+}
+
+/* 公共控件（多个页面复用）：Teams 标题旁的团队数量徽标。 */
+.count-pill {
+    padding: 2px 8px;
+    background: var(--bg-tertiary);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 0.75rem;
+}
+
+/* 公共控件（多个页面复用）：团队、测试用例等列表中的删除按钮。 */
+.btn-delete {
+    color: var(--accent-red);
+}
+
+/* 公共控件（多个页面复用）：团队、测试用例等列表中的删除按钮（鼠标悬停）。 */
+.btn-delete:hover {
+    border-color: var(--accent-red);
+    background: rgba(248, 113, 113, 0.1);
+}
+
+/* 公共控件（多个页面复用）：面板标题右侧操作按钮组。 */
+.section-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* 公共控件（多个页面复用）：小型按钮：Refresh、Close、Cancel 等（禁用、小号说明文字）。 */
+.section-actions .btn-small:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+/* 公共控件（多个页面复用）：团队重命名确认/取消、模型弹窗关闭等图标按钮（按钮）。 */
+.inline-icon-button {
+    display: grid;
+    place-items: center;
+    width: 27px;
+    height: 27px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 1rem;
+    cursor: pointer;
+}
+
+/* 公共控件（多个页面复用）：团队重命名确认/取消、模型弹窗关闭等图标按钮（确认操作、按钮）。 */
+.inline-icon-button.confirm {
+    color: var(--accent-green);
+}
+
+/* 公共控件（多个页面复用）：团队重命名确认/取消、模型弹窗关闭等图标按钮（取消操作、按钮）。 */
+.inline-icon-button.cancel {
+    color: var(--accent-red);
+}
+
+/* 公共控件（多个页面复用）：团队重命名确认/取消、模型弹窗关闭等图标按钮（鼠标悬停、按钮）。 */
+.inline-icon-button:hover {
+    background: var(--bg-hover);
+}
+
+/* 公共控件（多个页面复用）：用例编辑、步骤编辑和删除确认的遮罩层。 */
+.modal-backdrop {
+    position: fixed;
+    z-index: 20;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgba(0, 0, 0, 0.65);
+}
+
+/* 公共控件（多个页面复用）：用例编辑、步骤编辑和删除确认的遮罩层（通过 hidden 隐藏）。 */
+.modal-backdrop[hidden] {
+    display: none;
+}
+
+/* 公共控件（多个页面复用）：各类编辑与确认弹窗的公共外框。 */
+.modal-card {
+    width: min(680px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 13px;
+    padding: 22px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 16px 50px rgba(0, 0, 0, 0.5);
+}
+
+/* 公共控件（多个页面复用）：删除确认小尺寸弹窗（小号说明文字）。 */
+.modal-card-small {
+    width: min(500px, 100%);
+}
+
+/* 公共控件（多个页面复用）：危险操作按钮：Stop 与删除确认（紧凑按钮）。 */
+.btn-danger.compact {
+    width: auto;
+    margin: 0;
+    padding: 9px 13px;
+    white-space: nowrap;
+}

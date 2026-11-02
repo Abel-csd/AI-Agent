@@ -44,12 +44,14 @@ class RemoteWorkerRegistry:
     def __init__(self) -> None:
         self._workers: dict[str, RemoteWorker] = {}
         self._control_owners: dict[str, str] = {}
+        self._control_names: dict[str, str] = {}
         self._lock = asyncio.Lock()
 
     async def register(self, worker: RemoteWorker) -> None:
         async with self._lock:
             previous = self._workers.pop(worker.worker_id, None)
             self._control_owners.pop(worker.worker_id, None)
+            self._control_names.pop(worker.worker_id, None)
             self._workers[worker.worker_id] = worker
         if previous:
             for future in previous.pending.values():
@@ -77,6 +79,7 @@ class RemoteWorkerRegistry:
                 return
             self._workers.pop(worker_id, None)
             self._control_owners.pop(worker_id, None)
+            self._control_names.pop(worker_id, None)
         for future in worker.pending.values():
             if not future.done():
                 future.set_exception(ConnectionError("Remote worker disconnected"))
@@ -96,6 +99,7 @@ class RemoteWorkerRegistry:
                 summary["busy"] = owner is not None
                 summary["status"] = "running" if control_mode == "task" else "busy" if owner else "free"
                 summary["control_mode"] = control_mode
+                summary["owner_name"] = self._control_names.get(worker_id)
                 summaries.append(summary)
             return summaries
 
@@ -110,15 +114,22 @@ class RemoteWorkerRegistry:
             self._control_owners[worker_id] = owner_id
             return True
 
+    async def set_control_name(self, worker_id: str, owner_id: str, name: str) -> None:
+        async with self._lock:
+            if self._control_owners.get(worker_id) == owner_id:
+                self._control_names[worker_id] = name
+
     async def release_control(self, worker_id: str, owner_id: str) -> None:
         async with self._lock:
             if self._control_owners.get(worker_id) == owner_id:
                 self._control_owners.pop(worker_id, None)
+                self._control_names.pop(worker_id, None)
 
     async def release_all_control(self, owner_id: str) -> None:
         async with self._lock:
             for worker_id in [key for key, owner in self._control_owners.items() if owner == owner_id]:
                 self._control_owners.pop(worker_id, None)
+                self._control_names.pop(worker_id, None)
 
     async def has_control(self, worker_id: str, owner_id: str) -> bool:
         async with self._lock:

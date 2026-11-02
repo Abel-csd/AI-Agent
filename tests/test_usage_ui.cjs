@@ -28,7 +28,7 @@ function harness() {
     vm.runInContext(source, context);
     const run = (code) => vm.runInContext(code, context);
     run(`selectedWorkerId = 'a'; followConversation = () => {};
-        resetConversationRenderQueue = stopConversationIdleIndicator = () => {};`);
+        stopConversationIdleIndicator = () => {};`);
     return { run, node };
 }
 
@@ -76,4 +76,78 @@ test('missing token counts are explicitly unavailable, not fabricated as zero', 
     assert.equal(h.node('currentTokenUsage').textContent, 'Token usage unavailable');
     h.run("setCurrentCost(1, 'a', {input_tokens:10, output_tokens:2})");
     assert.match(h.node('currentTokenUsage').textContent, /Cached \(in Input\): unavailable/);
+});
+
+test('reset finishes active animation, clears streams, and invalidates idle callbacks', () => {
+    const h = harness();
+    h.run(`
+        let finished = 0;
+        const previousEpoch = conversationRenderEpoch;
+        activeActivityStream = { finish() { finished += 1; } };
+        liveAssistantMessages.set('a:1', {});
+        liveThinkingBlocks.set('a:1', {});
+        resetConversationActivity();
+    `);
+    assert.equal(h.run('finished'), 1);
+    assert.equal(h.run('activeActivityStream'), null);
+    assert.equal(h.run('liveAssistantMessages.size + liveThinkingBlocks.size'), 0);
+    assert.equal(h.run('conversationRenderEpoch'), h.run('previousEpoch + 1'));
+});
+
+test('an idle callback scheduled before reset cannot update the cleared conversation', () => {
+    const h = harness();
+    h.run(`
+        let pendingIdleCallback;
+        globalThis.setTimeout = callback => { pendingIdleCallback = callback; return 1; };
+        document.createElement = () => { throw new Error('Stale idle callback changed the DOM'); };
+        activeWorkerIds.add('a');
+        markConversationActivity('a');
+        resetConversationActivity();
+    `);
+    assert.doesNotThrow(() => h.run('pendingIdleCallback()'));
+    assert.equal(h.run('conversationIdleTimer'), null);
+});
+
+test('AI output and reasoning events use the current activity stream pipeline', () => {
+    const h = harness();
+    h.run(`
+        const routed = [];
+        markConversationActivity = () => {};
+        appendLiveActivityDelta = (data, streams) => routed.push([
+            'delta', data.worker_id, data.delta,
+            streams === liveAssistantMessages ? 'assistant' : 'reasoning'
+        ]);
+        finalizeLiveActivityStream = (data, streams, label, messages) => routed.push([
+            'final', data.worker_id, messages.join('|'),
+            streams === liveAssistantMessages ? 'assistant' : 'reasoning'
+        ]);
+        handleServerMessage({ type: 'reasoning_delta', data: { worker_id: 'a', delta: 'Thinking' } });
+        handleServerMessage({ type: 'reasoning', data: { worker_id: 'a', messages: ['Thought'] } });
+        handleServerMessage({ type: 'assistant_output_delta', data: { worker_id: 'b', delta: 'Working' } });
+        handleServerMessage({ type: 'assistant_output', data: { worker_id: 'b', text: 'Done' } });
+    `);
+    assert.equal(h.run('JSON.stringify(routed)'), JSON.stringify([
+        ['delta', 'a', 'Thinking', 'reasoning'],
+        ['final', 'a', 'Thought', 'reasoning'],
+        ['delta', 'b', 'Working', 'assistant'],
+        ['final', 'b', 'Done', 'assistant'],
+    ]));
+});
+
+test('legacy screenshot events and step screenshots leave the live preview untouched', () => {
+    const h = harness();
+    h.run(`
+        const stepCards = [];
+        addStepCard = data => stepCards.push(data);
+        addWorkerLog = () => {};
+        handleServerMessage({ type: 'screenshot', data: { screenshot: 'legacy-image' } });
+        handleServerMessage({ type: 'step', data: {
+            worker_id: 'a', step_index: 2, total_steps: 3, success: true,
+            action_type: 'click', reason: 'Open menu', screenshot: 'step-image'
+        } });
+    `);
+    assert.equal(h.node('stepCounter').textContent, 'Step 2 / 3');
+    assert.equal(h.run('stepCards.length'), 1);
+    assert.equal(h.run('stepCards[0].screenshot'), 'step-image');
+    assert.equal(h.node('machineScreenGrid').innerHTML, '');
 });

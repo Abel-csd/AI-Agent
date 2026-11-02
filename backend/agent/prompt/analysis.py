@@ -15,7 +15,10 @@ Rules:
 5. Do NOT add preconditions, expected results, edge cases, or any extra commentary.
 6. Do NOT skip any action, including waits and verifications.
 
-Return ONLY the flat numbered list wrapped exactly like this — no extra text outside the markers:
+Return the flat numbered list and a source-number mapping using exactly these two marked blocks.
+For each optimized step, map its number to the original test-case step number(s) it came from.
+Use the original explicit numbering. If the input is an unnumbered task, treat it as original step 1.
+The mapping is metadata only: do not add source numbers to the optimized action text and do not invent actions.
 
 ---OPTIMIZED TEST CASE---
 1. <action>
@@ -23,4 +26,7 @@ Return ONLY the flat numbered list wrapped exactly like this — no extra text o
 3. <action>
 ...
 ---END---
+---STEP SOURCE MAP---
+{"1": [1], "2": [1], "3": [2]}
+---END STEP SOURCE MAP---
 """

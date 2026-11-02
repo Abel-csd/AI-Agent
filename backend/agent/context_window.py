@@ -28,6 +28,24 @@ def is_image_limit_error(error: Exception) -> bool:
     ) is not None
 
 
+def is_previous_response_not_found(error: Exception, response_id: str) -> bool:
+    """Recover only a missing parent response, not unrelated request failures."""
+    if not isinstance(error, BadRequestError) or error.status_code != 400:
+        return False
+    body = error.body
+    if not isinstance(body, dict):
+        return False
+    detail = body.get("error", body)
+    if not isinstance(detail, dict):
+        return False
+    if detail.get("code") == "previous_response_not_found":
+        return True
+    return (
+        detail.get("param") == "previous_response_id"
+        and detail.get("message") == f"Previous response with id '{response_id}' not found."
+    )
+
+
 def serialize_attempt_action(action) -> dict:
     if isinstance(action, dict):
         return deepcopy(action)
@@ -95,7 +113,7 @@ def build_rollover_input(
         "latest_assistant_text_and_public_summary": latest_response_text,
     }
     text = (
-        "Continue the SAME desktop task after an image-budget context handoff. "
+        "Continue the SAME desktop task after a response-chain context handoff. "
         "This is not a new task and not a request to repeat the previous actions.\n"
         "The JSON below is a runtime snapshot. original_user_task retains the user's "
         "exact requirements; optimized_task is a derived plan, not a replacement for them. "

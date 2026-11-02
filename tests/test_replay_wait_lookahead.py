@@ -113,6 +113,26 @@ class ReplayWaitLookaheadTests(unittest.TestCase):
         self.executor.execute.assert_awaited_once()
         self.assertEqual(self.capture.await_count, 2)
 
+    def test_absorbed_wait_preserves_both_original_expectations_on_retry(self):
+        self.replay.verify_step_with_ai.side_effect = [self.verdict(False), self.verdict(True)]
+        steps = [
+            action_step(expected_outcome="Solution opens", original_expected_outcome="Solution dialog closes"),
+            action_step("wait", expected_outcome="Source editor is ready",
+                        original_expected_outcome="Program.cs is visible"),
+        ]
+        original = copy.deepcopy(steps)
+        result = self.run_steps(steps)
+        self.assertTrue(result["ok"])
+        self.assertEqual(steps, original)
+        self.assertEqual(self.replay.verify_step_with_ai.await_count, 2)
+        for call in self.replay.verify_step_with_ai.await_args_list:
+            self.assertIn("Solution opens", call.kwargs["expected_outcome"])
+            self.assertIn("Source editor is ready", call.kwargs["expected_outcome"])
+            history = call.kwargs["original_expected_outcome"]
+            self.assertIn("Solution dialog closes", history)
+            self.assertIn("Following wait", history)
+            self.assertIn("Program.cs is visible", history)
+
     def test_failed_combined_condition_completes_neither_checkpoint(self):
         self.replay.verify_step_with_ai.side_effect = [self.verdict(False)] * 2
         result = self.run_steps([action_step(), action_step("wait", expected_outcome="Ready")])

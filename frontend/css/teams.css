@@ -1,0 +1,487 @@
+/* Teams, test cases and the execution-step editor. */
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页右上角 New team name 与 Create team 表单。 */
+.team-create-form {
+    display: flex;
+    gap: 8px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页右上角 New team name 与 Create team 表单（输入框）。 */
+.team-create-form input {
+    width: 190px;
+    padding: 9px 11px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font: inherit;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页右上角 New team name 与 Create team 表单（获得焦点、输入框）。 */
+.team-create-form input:focus {
+    outline: none;
+    border-color: var(--accent-blue);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页团队列表与测试用例列表的双列布局。 */
+.teams-layout {
+    display: grid;
+    grid-template-columns: minmax(230px, 0.7fr) minmax(0, 1.6fr);
+    gap: 20px;
+    max-width: 1180px;
+    margin: auto;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页左侧 All teams 团队列表卡片；Teams 页右侧测试用例管理卡片。 */
+.teams-card,
+.testcases-card {
+    min-height: 420px;
+    padding: 18px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：右侧 Add a test case manually 新增用例表单。 */
+.testcase-create-form {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    margin-bottom: 16px;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：右侧 Add a test case manually 新增用例表单（字段标签）。 */
+.testcase-create-form label {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：右侧 Add a test case manually 新增用例表单（多行编辑框）。 */
+.testcase-create-form textarea {
+    min-height: 82px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：主操作按钮：Start、创建、保存与 Take Control。 */
+.testcase-create-form .btn-primary {
+    align-self: flex-end;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 团队列表容器；所选团队的测试用例列表容器。 */
+.teams-list,
+.testcase-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片；右侧单个测试用例卡片。 */
+.team-item,
+.testcase-item {
+    display: flex;
+    gap: 10px;
+    width: 100%;
+    padding: 11px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片（鼠标悬停）；右侧单个测试用例卡片（鼠标悬停）。 */
+.team-item:hover,
+.testcase-item:hover {
+    background: var(--bg-hover);
+    border-color: var(--accent-blue);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片（已选中）。 */
+.team-item.selected {
+    border-color: var(--accent-blue);
+    background: rgba(79, 143, 247, 0.13);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：团队卡片中用于选择团队的按钮（下拉字段）。 */
+.team-select {
+    align-items: center;
+    min-width: 0;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：团队卡片左侧名称首字母图标。 */
+.team-avatar {
+    flex: 0 0 auto;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    background: rgba(167, 139, 250, 0.18);
+    color: var(--accent-purple);
+    font-weight: 700;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片（强调文字或金额）；All teams 中的单个团队卡片（小号说明文字）。 */
+.team-item strong,
+.team-item small {
+    display: block;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片（强调文字或金额）。 */
+.team-item strong {
+    font-size: 0.86rem;
+    margin: 2px 0 3px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：All teams 中的单个团队卡片（小号说明文字）；测试用例卡片中的摘要信息。 */
+.team-item small,
+.testcase-meta {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：右侧单个测试用例卡片。 */
+.testcase-item {
+    flex-direction: column;
+    gap: 10px;
+    cursor: default;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片顶部：名称与编辑/删除按钮（顶部标题栏）。 */
+.testcase-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中点击加载任务的名称按钮。 */
+.testcase-load {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding: 0;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：测试用例任务描述标题（鼠标悬停）。 */
+.testcase-load:hover .testcase-title {
+    color: #bcd6ff;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片右上角编辑/删除按钮组。 */
+.testcase-actions {
+    display: flex;
+    gap: 6px;
+    flex: 0 0 auto;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：小型按钮：Refresh、Close、Cancel 等（小号说明文字）。 */
+.testcase-actions .btn-small {
+    padding: 4px 8px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：测试用例任务描述标题。 */
+.testcase-id {
+    overflow-wrap: anywhere;
+}
+
+.testcase-title {
+    display: -webkit-box;
+    overflow: hidden;
+    line-clamp: 2;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    font-size: 0.86rem;
+    line-height: 1.4;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中默认折叠的已保存步骤区域。 */
+.testcase-step-details {
+    width: 100%;
+    min-width: 0;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中默认折叠的已保存步骤区域（可点击的折叠标题）。 */
+.testcase-id,
+.testcase-step-details > summary {
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.testcase-step-details > summary {
+    padding: 10px 2px 2px;
+    cursor: pointer;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中默认折叠的已保存步骤区域（折叠标题的浏览器默认标记、可点击的折叠标题）。 */
+.testcase-step-details > summary::marker {
+    color: var(--accent-blue);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中默认折叠的已保存步骤区域（鼠标悬停、可点击的折叠标题）。 */
+.testcase-step-details > summary:hover {
+    color: var(--text-primary);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例卡片中默认折叠的已保存步骤区域（键盘焦点、可点击的折叠标题）。 */
+.testcase-step-details > summary:focus-visible {
+    outline: 2px solid var(--accent-blue);
+    outline-offset: 3px;
+    border-radius: 3px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表。 */
+.testcase-step-details > .testcase-steps {
+    border-top: 0;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表。 */
+.testcase-steps {
+    width: 100%;
+    margin: 0;
+    padding: 10px 10px 10px 32px;
+    border-top: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表（列表项）。 */
+.testcase-steps li + li {
+    margin-top: 9px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表（强调文字或金额）；展开后的已保存步骤列表（行内文字）。 */
+.testcase-steps strong,
+.testcase-steps span {
+    display: block;
+    overflow-wrap: anywhere;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表（强调文字或金额）。 */
+.testcase-steps strong {
+    margin-bottom: 3px;
+    color: var(--text-primary);
+    font-size: 0.78rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表（行内文字）。 */
+.testcase-steps span {
+    line-height: 1.5;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：展开后的已保存步骤列表（行内文字）；已保存步骤的目的标题与编辑按钮行（顶部标题栏、强调文字或金额）。 */
+.testcase-steps span,
+.testcase-step-header strong {
+    white-space: pre-wrap;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：已保存步骤的目的标题与编辑按钮行（顶部标题栏）。 */
+.testcase-step-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    justify-content: space-between;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：已保存步骤的目的标题与编辑按钮行（顶部标题栏、强调文字或金额）。 */
+.testcase-step-header strong {
+    flex: 1;
+    min-width: 0;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：已保存步骤右侧 Edit 编辑按钮。 */
+.testcase-step-edit {
+    flex-shrink: 0;
+    padding: 3px 9px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤经过人工修改后的标记。 */
+.testcase-steps .testcase-step-edited {
+    margin-top: 4px;
+    color: var(--accent-green);
+    font-size: 0.7rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：已保存步骤中的 Expected 成功条件。 */
+.testcase-steps .testcase-step-expected {
+    margin-top: 4px;
+    color: var(--accent-blue);
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：已保存步骤中的历史观察或上下文说明。 */
+.testcase-steps .testcase-step-context {
+    margin-top: 3px;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：用例尚未保存执行步骤时的说明。 */
+.testcase-no-steps {
+    width: 100%;
+    padding-top: 9px;
+    border-top: 1px solid var(--border-color);
+    color: var(--text-muted);
+    font-size: 0.74rem;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：右侧所选团队标题与说明区域。 */
+.selected-team-heading {
+    min-width: 0;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：可点击重命名的所选团队名称。 */
+.selected-team-name {
+    display: inline-flex;
+    max-width: 100%;
+    padding: 0;
+    color: var(--text-primary);
+    background: transparent;
+    border: 0;
+    font: inherit;
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+    vertical-align: middle;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：可点击重命名的所选团队名称（通过 hidden 隐藏）。 */
+.selected-team-name[hidden] {
+    display: none;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：可点击重命名的所选团队名称（鼠标悬停）。 */
+.selected-team-name:hover {
+    color: #bcd6ff;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：所选团队名称的行内重命名表单。 */
+.inline-team-editor {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    vertical-align: middle;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：所选团队名称的行内重命名表单（通过 hidden 隐藏）。 */
+.inline-team-editor[hidden] {
+    display: none;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：所选团队名称的行内重命名表单（输入框）。 */
+.inline-team-editor input {
+    width: min(260px, 50vw);
+    padding: 5px 7px;
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--accent-blue);
+    border-radius: 4px;
+    font: inherit;
+    font-size: 0.88rem;
+}
+
+/* Step editor overrides follow shared modal field defaults from dialogs.css. */
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Edit execution step 执行步骤编辑弹窗。 */
+.execution-step-editor {
+    width: min(920px, 100%);
+    max-height: calc(100dvh - 40px);
+    overflow-y: auto;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗顶部的修改范围与回放影响说明；步骤编辑弹窗中的单个字段与说明（小号说明文字）。 */
+.step-editor-note,
+.step-editor-field small {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+    line-height: 1.5;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗中的双列表单布局。 */
+.step-editor-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗中的单个字段与说明。 */
+.step-editor-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.step-editor-field[hidden] {
+    display: none;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗中横跨双列的字段。 */
+.step-editor-wide {
+    grid-column: 1 / -1;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：Edit execution step 执行步骤编辑弹窗（多行编辑框）。 */
+.execution-step-editor textarea {
+    min-height: 72px;
+    resize: vertical;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：执行动作与原因 JSON 编辑文本框。 */
+.execution-step-editor .step-editor-json {
+    font-family: Consolas, monospace;
+    font-size: 0.8rem;
+    tab-size: 2;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗底部校验或保存错误提示。 */
+.step-editor-error {
+    color: var(--accent-red);
+    font-size: 0.8rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗底部校验或保存错误提示（无提示内容时）。 */
+.step-editor-error:empty {
+    display: none;
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：(max-width: 650px) 响应式布局适配。 */
+@media (max-width: 650px) {
+    /* Teams 页面：团队、测试用例与步骤编辑弹窗：步骤编辑弹窗中的双列表单布局；适配 (max-width: 650px)。 */
+    .step-editor-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Teams 页面：团队、测试用例与步骤编辑弹窗：(max-width: 760px) 响应式布局适配。 */
+@media (max-width: 760px) {
+    /* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页团队列表与测试用例列表的双列布局；适配 (max-width: 760px)。 */
+    .teams-layout {
+        grid-template-columns: 1fr;
+    }
+
+    /* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页右上角 New team name 与 Create team 表单；适配 (max-width: 760px)。 */
+    .team-create-form {
+        width: 100%;
+    }
+
+    /* Teams 页面：团队、测试用例与步骤编辑弹窗：Teams 页右上角 New team name 与 Create team 表单（输入框）；适配 (max-width: 760px)。 */
+    .team-create-form input {
+        flex: 1;
+    }
+}

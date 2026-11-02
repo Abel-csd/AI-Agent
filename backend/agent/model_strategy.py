@@ -17,7 +17,6 @@ from typing import Awaitable, Callable
 from backend.config import settings
 from backend.agent.client import create_custom_client, create_openai_client
 from backend.agent.model_store import resolve_model
-from backend.agent.screenshot import take_screenshot
 from backend.agent.action_serializer import action_to_dict, describe_action
 from backend.agent.prompt import CUA_SYSTEM_INSTRUCTIONS, GPT54_SYSTEM_INSTRUCTIONS
 

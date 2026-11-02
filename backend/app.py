@@ -16,13 +16,15 @@ from fastapi.responses import FileResponse
 
 from backend.config import settings
 from backend.api.routes import router as rest_router
-from backend.api.websocket import router as ws_router
+from backend.api.websocket import router as ws_router, shutdown_agent_tasks
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger(__name__)
+if os.getenv("CONTROLLER_WS_DEBUG", "").lower() in {"1", "true", "yes"}:
+    logging.getLogger("backend.api.event_hub").setLevel(logging.DEBUG)
 
 
 # ────────────────────────────── App Lifespan ──────────────────────────────
@@ -33,8 +35,11 @@ async def lifespan(app: FastAPI):
     logger.info(f"   Model          : {settings.CUA_MODEL}")
     logger.info(f"   Display        : {settings.DISPLAY_WIDTH}x{settings.DISPLAY_HEIGHT}")
     logger.info(f"   Auth Method    : {settings.AUTH_METHOD}")
-    yield
-    logger.info("🛑 AI Agent service stopped")
+    try:
+        yield
+    finally:
+        await shutdown_agent_tasks()
+        logger.info("🛑 AI Agent service stopped")
 
 
 app = FastAPI(

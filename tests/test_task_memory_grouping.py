@@ -236,10 +236,19 @@ class TaskMemoryGroupingTests(unittest.TestCase):
             saved = save_replay_task("Test search", optimized, candidate, "shared")
             listed = list_all_tasks("shared", include_steps=True)[0]
             cached = find_matching_task("Test search", "shared")
+            stored_metadata = {
+                **metadata,
+                "expected_outcome": metadata["observed_outcome"],
+                "original_expected_outcome": metadata["expected_outcome"],
+                "expected_outcome_source": "original_observation",
+                "expected_outcome_basis": "original_observation",
+            }
+            expected_steps = [{**candidate[0], **stored_metadata}]
+            self.assertEqual(candidate[0]["expected_outcome"], metadata["expected_outcome"])
             for record in (saved, listed, cached):
-                self.assertEqual(record["steps"], candidate)
+                self.assertEqual(record["steps"], expected_steps)
                 self.assertEqual(record["steps"][0]["reason"], ["Execute the positive query"])
-                for key, value in metadata.items():
+                for key, value in stored_metadata.items():
                     self.assertEqual(record["steps"][0][key], value)
 
     def test_legacy_records_do_not_gain_invented_expectations(self):

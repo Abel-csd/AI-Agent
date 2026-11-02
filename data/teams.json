@@ -4,17 +4,5 @@
     "name": "Shared test cases",
     "created_at": "2026-07-29T08:28:48.934794+00:00",
     "is_default": true
-  },
-  {
-    "team_id": "107b6840655a41a1b854ae58461ca80b",
-    "name": "C++ team",
-    "created_at": "2026-10-22T07:55:57.106800+00:00",
-    "is_default": false
-  },
-  {
-    "team_id": "f09fab33fa0f45c38becf824898cecc7",
-    "name": "Azure Tools",
-    "created_at": "2026-10-22T08:46:58.514089+00:00",
-    "is_default": false
   }
 ]

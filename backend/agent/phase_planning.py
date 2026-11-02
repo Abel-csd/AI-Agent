@@ -15,6 +15,7 @@ from backend.agent.execution_context import ExecutionContext
 from backend.agent.model_strategy import ModelStrategy
 from backend.agent.response_stream import create_response
 from backend.agent.replay_progress import unresolved_executions
+from backend.agent.step_progress import notify_test_step, numbered_steps
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +122,12 @@ async def run_planning_phase(
     -------
     (response, screenshot_b64)
     """
+    if ctx.resume_failed_step:
+        indices = ctx.resume_failed_step.get("test_step_indices") or [ctx.resume_failed_step.get("step_index")]
+        if type(indices[0]) is int and indices[0] in numbered_steps(ctx.optimized_task):
+            ctx.current_test_step = indices[0]
+    await notify_test_step(ctx, notify_fn, ctx.current_test_step, iteration=ctx.iteration_offset + 1)
+
     # Use the screenshot captured at replay failure to avoid state drift;
     # otherwise take a fresh one.
     if ctx.resume_screenshot_b64:

@@ -22,7 +22,8 @@ from openai import BadRequestError
 
 from backend.config import settings
 from backend.agent.context_window import (
-    RecordingExecutor, build_rollover_input, is_image_limit_error, serialize_attempt_action,
+    RecordingExecutor, build_rollover_input, is_image_limit_error,
+    is_previous_response_not_found, serialize_attempt_action,
 )
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
@@ -30,6 +31,7 @@ from backend.agent.model_strategy import ModelStrategy
 from backend.agent.action_serializer import describe_action
 from backend.agent.response_stream import create_response
 from backend.agent.step_semantics import attach_observation, extract_action_semantics
+from backend.agent.step_progress import notify_test_step
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +232,9 @@ async def _handle_no_computer_call(
     iteration: int,
     reasoning_messages: list[str],
     combined_text: str,
+    *,
+    capture_screenshot: Callable[[int, int], Awaitable[str]] | None = None,
+    is_cancelled_fn: Callable[[], bool] = lambda: False,
 ) -> tuple[bool, object]:
     """
     Handle a response that contains no computer_call.
@@ -288,10 +293,7 @@ async def _handle_no_computer_call(
             "🔎 Verifying whether the task is complete before allowing another action...",
         ]})
         try:
-            new_response = await create_response(
-                client,
-                notify_fn,
-                iteration=ctx.iteration_offset + iteration + 2,
+            request = dict(
                 model=strategy.model,
                 instructions=strategy.system_instructions,
                 previous_response_id=response_id,
@@ -312,6 +314,34 @@ async def _handle_no_computer_call(
                 truncation="auto",
                 reasoning=strategy.reasoning_param,
             )
+            next_iteration = ctx.iteration_offset + iteration + 2
+            try:
+                new_response = await create_response(
+                    client, notify_fn, iteration=next_iteration, **request,
+                )
+            except Exception as error:
+                if not is_previous_response_not_found(error, response_id) or capture_screenshot is None:
+                    raise
+                await notify_fn("ai_message", {"messages": [
+                    "⚠️ Previous AI response is unavailable during the completion check. "
+                    "Recovering with task history and a fresh screenshot; "
+                    "no desktop action will be repeated.",
+                ]})
+                if is_cancelled_fn():
+                    return True, None
+                screenshot_b64 = await capture_screenshot(settings.DISPLAY_WIDTH, settings.DISPLAY_HEIGHT)
+                if is_cancelled_fn():
+                    return True, None
+                request.pop("previous_response_id")
+                request["input"] = build_rollover_input(
+                    ctx, screenshot_b64, next_iteration=next_iteration,
+                    latest_response_text="\n".join([combined_text, *reasoning_messages]),
+                ) + request["input"]
+                new_response = await create_response(
+                    client, notify_fn, iteration=next_iteration, **request,
+                )
+                ctx.response_chain_images = 1
+                ctx.context_rollovers += 1
             ctx.just_auto_replied = True
             return False, new_response
         except Exception as e:
@@ -399,6 +429,7 @@ async def run_execution_phase(
             model_step_context,
             ctx.current_test_step,
         )
+        await notify_test_step(ctx, notify_fn, step_index, iteration=action_sequence_index)
         if combined_text:
             await notify_fn("assistant_output", {
                 "text": combined_text,
@@ -456,8 +487,11 @@ async def run_execution_phase(
             should_break, new_response = await _handle_no_computer_call(
                 ctx, notify_fn, client, strategy,
                 response_id, iteration, reasoning_messages, combined_text,
+                capture_screenshot=capture_screenshot, is_cancelled_fn=is_cancelled_fn,
             )
             if should_break:
+                if is_cancelled_fn():
+                    return True
                 break
             response = new_response
             continue
@@ -542,6 +576,7 @@ async def run_execution_phase(
                 "action_raw": strategy.serialize_action(action),
                 "reason": action_reason,
                 "test_step_description": test_step_reason,
+                "original_step_indices": ctx.step_source_map.get(step_index, []),
                 "source_call_id": call_id,
                 "source_response_id": response_id,
                 **action_semantics,
@@ -622,7 +657,15 @@ async def run_execution_phase(
                     strategy.model, response_id, call_id, attempt + 1, type(e).__name__,
                     getattr(e, "status_code", None), getattr(e, "request_id", None),
                 )
-                if not rollover and is_image_limit_error(e):
+                if not rollover and (
+                    is_image_limit_error(e) or is_previous_response_not_found(e, response_id)
+                ):
+                    if is_previous_response_not_found(e, response_id):
+                        await notify_fn("ai_message", {"messages": [
+                            "⚠️ Previous AI response is unavailable. Recovering with a fresh "
+                            "response chain, task history and the latest screenshot; "
+                            "the desktop action will NOT be repeated.",
+                        ]})
                     rollover = True
                     continue
                 if not rollover and not missing_call_retried and isinstance(e, BadRequestError) and _is_missing_computer_call(e, call_id):

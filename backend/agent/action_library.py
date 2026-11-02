@@ -7,7 +7,6 @@ without requiring Playwright or any browser automation tools.
 import asyncio
 import time
 from enum import Enum
-from typing import Optional
 
 import pyautogui
 
@@ -122,12 +121,6 @@ ACTION_DESCRIPTIONS = {
 }
 
 
-# ────────────────────────────── Coordinate Validation ──────────────────────────────
-def validate_coordinates(x: int, y: int, width: int, height: int) -> tuple[int, int]:
-    """Ensure coordinates are within the display bounds"""
-    return max(0, min(x, width)), max(0, min(y, height))
-
-
 # ────────────────────────────── Action Executor ──────────────────────────────
 class ActionExecutor:
     """
@@ -194,6 +187,7 @@ class ActionExecutor:
         dict  {"success": bool, "action_type": str, "detail": str}
         """
         action_type = action.type
+        # Handler names are resolved from the wire protocol, not direct call sites.
         handler = getattr(self, f"_handle_{action_type}", None)
 
         if handler is None:

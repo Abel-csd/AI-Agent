@@ -11,6 +11,7 @@ from typing import Callable
 
 from backend.agent.prompt import TESTCASE_ANALYSIS_PROMPT
 from backend.agent.execution_context import ExecutionContext
+from backend.agent.step_progress import step_source_map
 from backend.agent.cost_tracker import CostTracker  # also used for compute_cost
 
 logger = logging.getLogger(__name__)
@@ -28,10 +29,11 @@ async def _call_analysis_api(
 
     Returns
     -------
-    dict with keys: optimized_task, input_tokens, output_tokens, cost_usd
+    dict with keys: optimized_task, step_source_map, input_tokens, output_tokens, cost_usd
     """
     result = {
         "optimized_task": task,
+        "step_source_map": step_source_map(task, task),
         "input_tokens": 0,
         "output_tokens": 0,
         "cached_input_tokens": 0,
@@ -99,6 +101,7 @@ async def _call_analysis_api(
             optimized = raw_text[start_idx + len(START_MARKER):end_idx].strip()
             if optimized:
                 result["optimized_task"] = optimized
+                result["step_source_map"] = step_source_map(task, optimized, raw_text)
 
     except Exception as e:
         logger.error(f"Test-case analysis failed, using original task: {e}")
@@ -126,6 +129,8 @@ async def run_analysis_phase(
         "messages": ["🔍 Sending test case to AI for analysis and optimisation..."],
     })
 
+    if ctx.execution_type == "cost_saving":
+        ctx.execution_type = "cost_saving_ai"
     analysis = await _call_analysis_api(
         client,
         ctx.task,
@@ -134,6 +139,7 @@ async def run_analysis_phase(
         cost_output_per_m,
     )
     ctx.optimized_task = analysis["optimized_task"]
+    ctx.step_source_map = analysis.get("step_source_map", step_source_map(ctx.task, ctx.optimized_task))
     cost_tracker.add_analysis(analysis)
     await cost_tracker.emit_current_cost(notify_fn, phase="analysis")
 

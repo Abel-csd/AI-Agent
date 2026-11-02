@@ -6,15 +6,6 @@ import math
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from typing import Annotated
-from typing import Optional
-from enum import Enum
-
-
-class TaskRequest(BaseModel):
-    """Task request submitted by the user"""
-    task: str = Field(..., description="Task description the user wants to execute")
-    max_iterations: int = Field(default=30, ge=1, le=100, description="Maximum number of iterations")
-    max_retries: int = Field(default=3, ge=1, le=10, description="Maximum retries per step")
 
 
 class TeamCreateRequest(BaseModel):
@@ -28,12 +19,13 @@ class TestCaseCreateRequest(BaseModel):
 
 
 class TestCaseUpdateRequest(BaseModel):
-    """An updated test case description."""
+    """Updated instructions and an optional external case ID."""
     task_description: str = Field(..., min_length=1, max_length=10000, description="Test case instructions")
+    test_case_id: str | None = Field(default=None, max_length=200, description="Omit to preserve the ID; empty to clear it")
 
 
 def validate_execution_action(action: dict) -> dict:
-    """Validate replay executor inputs and normalize legacy wait aliases."""
+    """Validate replay inputs, ignoring inapplicable legacy null fields and normalizing waits."""
     if not isinstance(action, dict):
         raise ValueError("Action must be an object")
     action = dict(action)
@@ -52,7 +44,12 @@ def validate_execution_action(action: dict) -> dict:
         "drag": {"path", "start_x", "start_y", "end_x", "end_y"},
         "wait": {"ms", "duration", "time"},
     }
-    if not isinstance(action_type, str) or action_type not in fields or set(action) - fields[action_type] - {"type"}:
+    if not isinstance(action_type, str) or action_type not in fields:
+        raise ValueError("Unsupported action or parameters")
+    legacy_fields = set().union(*fields.values()) - fields[action_type]
+    action = {name: value for name, value in action.items()
+              if name not in legacy_fields or value is not None}
+    if set(action) - fields[action_type] - {"type"}:
         raise ValueError("Unsupported action or parameters")
     required = {
         "click": {"x", "y"}, "double_click": {"x", "y"}, "move": {"x", "y"},
@@ -107,31 +104,3 @@ class ExecutionStepUpdateRequest(BaseModel):
     @classmethod
     def validate_action(cls, value: dict) -> dict:
         return validate_execution_action(value)
-
-
-class TaskStatus(str, Enum):
-    PENDING = "pending"
-    PLANNING = "planning"
-    EXECUTING = "executing"
-    STEP_SUCCESS = "step_success"
-    STEP_FAILED = "step_failed"
-    RETRYING = "retrying"
-    REPLAYING = "replaying"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CACHED_HIT = "cached_hit"
-
-
-class StepResult(BaseModel):
-    """Single step execution result"""
-    step_index: int
-    action_type: str
-    action_detail: str
-    success: bool
-    screenshot_base64: Optional[str] = None
-
-
-class WSMessage(BaseModel):
-    """WebSocket message format"""
-    type: str  # status / step / screenshot / error / complete / cached_steps
-    data: dict = {}

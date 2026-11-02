@@ -21,6 +21,7 @@ class ExecutionContext:
 
     # ── Set by AnalysisPhase ─────────────────────────────────
     optimized_task: str = ""
+    step_source_map: dict[int, list[int]] = field(default_factory=dict)
 
     # ── Set by CachePhase on partial replay failure ──────────
     iteration_offset: int = 0                          # steps already done via replay
@@ -29,7 +30,7 @@ class ExecutionContext:
     resume_failed_step: Optional[dict] = None          # step record that failed
     resume_completed_steps: list = field(default_factory=list)
     # Updated before every executor await, including partial/failed attempts.
-    # Never merge these unverified receipts into successful_steps.
+    # Retain unverified receipts separately until successful recovery is finalized.
     replay_execution_log: list = field(default_factory=list)
 
     # ── Live continuation evidence (not a replacement replay recording) ──
@@ -44,3 +45,5 @@ class ExecutionContext:
     last_verbal_output: Optional[dict] = None          # final AI text for verify step
     final_verdict: Optional[str] = None                # COMPLETE / FAIL / BLOCKED
     just_auto_replied: bool = False                    # True after injected "proceed" reply
+    execution_type: str = "full_ai"
+    test_case_id: str = ""

@@ -1,0 +1,83 @@
+/* Theme tokens, document defaults and scrollbars. */
+
+/* 全局：所有页面共用的颜色、圆角、阴影与过渡主题变量。 */
+:root {
+    --bg-primary: #0f1117;
+    --bg-secondary: #1a1d27;
+    --bg-tertiary: #242736;
+    --bg-hover: #2d3145;
+    --text-primary: #e4e6eb;
+    --text-secondary: #a0a3b1;
+    --text-muted: #6b6e7b;
+    --accent-blue: #4f8ff7;
+    --accent-green: #34d399;
+    --accent-red: #f87171;
+    --accent-yellow: #fbbf24;
+    --accent-purple: #a78bfa;
+    --border-color: #2d3145;
+    --shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+    --radius: 8px;
+    --radius-lg: 12px;
+    --transition: all 0.2s ease;
+}
+
+/* 全局：所有元素的默认边距与盒模型重置。 */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+}
+
+/* 全局：页面字体、背景、视口高度与滚动行为。 */
+body {
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    height: 100vh;
+    overflow: hidden;
+}
+
+/* 全局：各列表、日志和弹窗共用的滚动条宽度。 */
+::-webkit-scrollbar {
+    width: 6px;
+}
+
+/* 全局：各列表、日志和弹窗共用的滚动条轨道。 */
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+/* 全局：各列表、日志和弹窗共用的滚动条滑块。 */
+::-webkit-scrollbar-thumb {
+    background: var(--bg-hover);
+    border-radius: 3px;
+}
+
+/* 全局：各列表、日志和弹窗共用的滚动条滑块（鼠标悬停）。 */
+::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+}
+/* AI request evidence is shared by the live conversation and report logs. */
+.ai-image-log {
+    min-width: 0;
+    max-width: 100%;
+    margin: 10px 0;
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+}
+
+.ai-image-log summary {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.ai-image-log img {
+    display: block;
+    max-width: 100%;
+    max-height: 360px;
+    width: auto;
+    height: auto;
+    margin: 8px auto 0;
+    object-fit: contain;
+}

@@ -23,6 +23,8 @@ let reportDetailGeneration = 0;
 let workers = [];
 let activeWorkerIds = new Set();
 let occupiedWorkerIds = new Set();
+let currentUserName = "";
+const workerOwnerNames = new Map();
 let selectedWorkerId = null;
 const workerViewStates = new Map();
 let manualControlWorkerId = null;
@@ -57,7 +59,6 @@ let webRTCConfiguration = null;
 let savedTasksRefreshTimer = null;
 const liveAssistantMessages = new Map();
 const liveThinkingBlocks = new Map();
-let conversationRenderQueue = Promise.resolve();
 let conversationRenderEpoch = 0;
 let activeActivityStream = null;
 let conversationIdleTimer = null;
@@ -66,6 +67,7 @@ let conversationIdleWorkerId = null;
 const CONVERSATION_ACTIVITY_TYPES = new Set([
     "status",
     "step",
+    "test_step",
     "ai_message",
     "reasoning",
     "assistant_output",
@@ -127,8 +129,56 @@ const agentMainContent = $("#agentMainContent");
 const manualControlButton = $("#manualControlButton");
 const manualControlStatus = $("#manualControlStatus");
 
+// ════════════════════════ Identity ════════════════════════
+function initializeIdentity() {
+    try { currentUserName = sessionStorage.getItem("agentUserName") || ""; } catch (_) {}
+    if (currentUserName) {
+        document.getElementById("currentUserName").textContent = currentUserName;
+        connectWebSocket();
+    } else {
+        document.querySelector(".app-shell").inert = true;
+        document.getElementById("identityDialog").hidden = false;
+        document.getElementById("identityName").focus();
+    }
+}
+
+function confirmIdentity(event) {
+    event.preventDefault();
+    const input = document.getElementById("identityName");
+    const name = input.value.trim();
+    if (!name || [...name].length > 100 || /[\u0000-\u001f\u007f]/u.test(name)) {
+        input.setCustomValidity("Enter a name of 1 to 100 characters without control characters.");
+        input.reportValidity();
+        return;
+    }
+    input.setCustomValidity("");
+    currentUserName = name;
+    try { sessionStorage.setItem("agentUserName", name); } catch (_) {}
+    document.getElementById("currentUserName").textContent = name;
+    document.getElementById("identityDialog").hidden = true;
+    document.querySelector(".app-shell").inert = false;
+    updateTaskControls();
+    connectWebSocket();
+}
+
+function workerOwnerName(workerId) {
+    return workerOwnerNames.get(workerId) || workers.find(worker => worker.worker_id === workerId)?.owner_name || "";
+}
+
+function canStopWorker(workerId) {
+    return Boolean(currentUserName && activeWorkerIds.has(workerId) && workerOwnerName(workerId) === currentUserName);
+}
+
+function workerStatusLabel(worker) {
+    const status = activeWorkerIds.has(worker.worker_id) || worker.status === "running"
+        ? "Running" : occupiedWorkerIds.has(worker.worker_id) || worker.busy ? "Busy" : "Free";
+    const owner = workerOwnerName(worker.worker_id);
+    return owner && status !== "Free" ? `${owner} · ${status}` : status;
+}
+
 // ════════════════════════ WebSocket ════════════════════════
 function connectWebSocket() {
+    if (!currentUserName) return;
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const url = `${protocol}//${location.host}/ws`;
     const socket = new WebSocket(url);
@@ -143,6 +193,7 @@ function connectWebSocket() {
                 socket.send(JSON.stringify({ action: "ping" }));
             }
         }, 15000);
+        socket.send(JSON.stringify({ action: "identify", user_name: currentUserName }));
         addLog("Connected to server", "info");
         setStatus("idle", "Ready");
         if (!document.getElementById("agentView").hidden) {
@@ -195,8 +246,16 @@ function handleServerMessage(msg) {
             handleStepUpdate(data);
             break;
 
+        case "test_step":
+            beginConversationStep(data, workerConversationContainer(data.worker_id));
+            break;
+
         case "screenshot":
-            updateScreenshot(data.screenshot);
+            // Legacy task screenshots must not replace the worker's WebRTC/JPEG preview.
+            break;
+
+        case "ai_image":
+            addWorkerImageLog(data);
             break;
 
         case "ai_message":
@@ -345,6 +404,7 @@ function handleServerMessage(msg) {
             handleWorkerOccupancy(data);
             break;
 
+        case "identity_confirmed":
         case "pong":
             break;
 
@@ -354,6 +414,12 @@ function handleServerMessage(msg) {
 }
 
 function handleStatusUpdate(data) {
+    const container = workerConversationContainer(data.worker_id);
+    if (data.status === "initializing" && container.lastElementChild?.classList.contains("conversation-step-section")) {
+        const divider = document.createElement("div");
+        divider.className = "conversation-run-divider";
+        container.appendChild(divider);
+    }
     const statusMap = {
         initializing: "Initialising...",
         analyzing_testcase: "Analysing and optimising test case...",
@@ -384,11 +450,6 @@ function handleStepUpdate(data) {
     targetStepCounter.textContent = data.total_steps
         ? `Step ${data.step_index} / ${data.total_steps}`
         : `Step ${data.step_index}`;
-
-    // Update screenshot
-    if (data.screenshot) {
-        updateScreenshot(data.screenshot);
-    }
 
     // Add step card
     addStepCard(data, targetSteps);
@@ -456,6 +517,10 @@ function handleError(data) {
 function handleWorkerOccupancy(data) {
     const workerId = data.worker_id;
     if (!workerId) return;
+    if (data.busy && data.owner_name) workerOwnerNames.set(workerId, data.owner_name);
+    else workerOwnerNames.delete(workerId);
+    if (data.busy && data.control_mode === "task") activeWorkerIds.add(workerId);
+    else activeWorkerIds.delete(workerId);
     if (data.busy && data.control_mode !== "task" && !activeWorkerIds.has(workerId)) occupiedWorkerIds.add(workerId);
     else occupiedWorkerIds.delete(workerId);
     const worker = workers.find((item) => item.worker_id === workerId);
@@ -463,6 +528,7 @@ function handleWorkerOccupancy(data) {
         worker.busy = Boolean(data.busy);
         worker.status = data.busy ? (data.control_mode === "task" ? "running" : "busy") : "free";
         worker.control_mode = data.control_mode || null;
+        worker.owner_name = data.busy ? data.owner_name || null : null;
     }
     updateTaskControls();
     renderMachineScreens();
@@ -471,25 +537,13 @@ function handleWorkerOccupancy(data) {
 // ════════════════════════ UI Updates ════════════════════════
 function setStatus(state, text) {
     statusIndicator.className = `status-dot status-${state}`;
-    statusText.textContent = text;
+    const owner = state === "running" ? workerOwnerName(selectedWorkerId) : "";
+    statusText.textContent = owner ? `${owner} · ${text}` : text;
 }
 
-function updateScreenshot(base64Data) {
-    // No-op: the main view is now a live MJPEG stream (/stream).
-    // Individual screenshots from step data are no longer pushed to the display.
-}
-
-function enqueueConversationRender(render) {
-    const epoch = conversationRenderEpoch;
-    conversationRenderQueue = conversationRenderQueue
-        .then(() => epoch === conversationRenderEpoch ? render() : undefined)
-        .catch((error) => console.error("Conversation rendering failed:", error));
-    return conversationRenderQueue;
-}
-
-function resetConversationRenderQueue() {
+function resetConversationActivity() {
+    // Invalidate idle callbacks before clearing or switching the visible conversation.
     conversationRenderEpoch += 1;
-    conversationRenderQueue = Promise.resolve();
     activeActivityStream?.finish?.();
     activeActivityStream = null;
     liveAssistantMessages.clear();
@@ -529,6 +583,7 @@ function markConversationActivity(workerId = selectedWorkerId) {
             || !activeWorkerIds.has(targetWorkerId)
             || epoch !== conversationRenderEpoch
         ) return;
+        const wasFollowing = shouldFollowConversation();
         removeConversationEmptyState();
         const indicator = document.createElement("div");
         indicator.className = "conversation-idle-thinking";
@@ -536,7 +591,7 @@ function markConversationActivity(workerId = selectedWorkerId) {
         indicator.setAttribute("aria-label", "Thinking");
         indicator.innerHTML = '<span class="thinking-spark" aria-hidden="true">✦</span><span>Thinking</span><span class="thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>';
         logContainer.appendChild(indicator);
-        followConversation(true);
+        followConversation(wasFollowing);
     }, 1000);
 }
 
@@ -545,17 +600,69 @@ function removeConversationEmptyState() {
 }
 
 function shouldFollowConversation() {
-    return true;
+    return logContainer.scrollHeight - logContainer.clientHeight - logContainer.scrollTop <= 24;
 }
 
-function followConversation(force = false) {
+let conversationFollowScrollTop = null;
+
+function followConversation(wasFollowing = shouldFollowConversation()) {
+    if (!wasFollowing) return;
     logContainer.scrollTop = logContainer.scrollHeight;
+    conversationFollowScrollTop = logContainer.scrollTop;
 }
 
 function workerConversationContainer(workerId) {
     return workerId && workerId !== selectedWorkerId
         ? ensureWorkerViewState(workerId).conversation
         : logContainer;
+}
+
+function conversationContentContainer(container) {
+    const section = container.lastElementChild;
+    return section?.classList.contains("conversation-step-section")
+        ? section.querySelector(".conversation-step-body") : container;
+}
+
+function beginConversationStep(data, container) {
+    if (!Number.isSafeInteger(data.step_index) || data.step_index < 1) return;
+    const wasFollowing = container === logContainer && shouldFollowConversation();
+    let section = container.lastElementChild;
+    const previousBody = conversationContentContainer(container);
+    const roundStart = Number.isSafeInteger(data.iteration)
+        ? [...previousBody.children].findIndex(child => child.dataset.executionRound === String(data.iteration)) : -1;
+    const roundContent = roundStart >= 0 ? [...previousBody.children].slice(roundStart) : [];
+    if (!section?.classList.contains("conversation-step-section") || Number(section.dataset.stepIndex) !== data.step_index) {
+        container.querySelector(".conversation-empty")?.remove();
+        section = document.createElement("section");
+        section.className = "conversation-step-section";
+        section.dataset.stepIndex = String(data.step_index);
+        const label = document.createElement("aside");
+        label.className = "conversation-step-label";
+        const number = document.createElement("strong");
+        number.textContent = `Step ${data.step_index}`;
+        const description = document.createElement("span");
+        const original = document.createElement("small");
+        label.append(number, description, original);
+        const body = document.createElement("div");
+        body.className = "conversation-step-body conversation-transcript";
+        section.append(label, body);
+        container.appendChild(section);
+        section.querySelector(".conversation-step-body").append(...roundContent);
+    }
+    const label = section.querySelector(".conversation-step-label");
+    if (data.step_description) label.children[1].textContent = data.step_description;
+    const indices = (Array.isArray(data.original_step_indices) ? data.original_step_indices : []).filter(index => Number.isSafeInteger(index) && index > 0);
+    label.children[2].textContent = `Original step: ${indices.length ? [...new Set(indices)].join(", ") : "—"}`;
+    const pendingStreams = container === document.getElementById("reportLogContainer") ? [] : [liveAssistantMessages, liveThinkingBlocks];
+    for (const streams of pendingStreams) {
+        const entry = streams.get(streamKey(data));
+        if (!entry || entry.closest(".conversation-step-section") === section) continue;
+        const previousGroup = entry.closest(".activity-group");
+        const group = getActivityGroup(data.worker_id, container, "ai");
+        group.querySelector(".activity-entries").appendChild(entry);
+        if (previousGroup && !previousGroup.querySelector(".activity-entries").children.length) previousGroup.remove();
+    }
+    if (container === logContainer) followConversation(wasFollowing);
 }
 
 function addWorkerLog(message, level = "info", workerId = selectedWorkerId) {
@@ -568,6 +675,45 @@ function addWorkerLog(message, level = "info", workerId = selectedWorkerId) {
     }
 }
 
+function createImageLog(data) {
+    if (typeof data.image_url !== "string") return null;
+    const isReportImage = /^\/api\/reports\/[a-f0-9]{32}\/images\/[a-f0-9]{64}\.(?:png|jpeg|webp)(?![\s\S])/.test(data.image_url);
+    const isInlineImage = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=\r\n]+$/.test(data.image_url);
+    if (!isReportImage && !isInlineImage) return null;
+    const detail = document.createElement("details");
+    detail.className = "ai-image-log";
+    if (data.phase !== "replay_verification" && Number.isSafeInteger(data.iteration)) {
+        detail.dataset.executionRound = String(data.iteration);
+    }
+    detail.open = true;
+    const summary = document.createElement("summary");
+    summary.textContent = `Image sent to AI · ${data.phase === "replay_verification" ? "Replay verification" : "Execution"}${data.iteration ? ` · Round ${data.iteration}` : ""}`;
+    const image = document.createElement("img");
+    image.src = data.image_url;
+    image.alt = summary.textContent;
+    image.loading = "lazy";
+    detail.append(summary, image);
+    return detail;
+}
+
+function addWorkerImageLog(data) {
+    const detail = createImageLog(data);
+    if (!detail) return;
+    const container = workerConversationContainer(data.worker_id);
+    const wasFollowing = container === logContainer && shouldFollowConversation();
+    container.querySelector(".conversation-empty")?.remove();
+    conversationContentContainer(container).appendChild(detail);
+    if (container === logContainer) {
+        markConversationActivity();
+        followConversation(wasFollowing);
+        detail.querySelector("img").addEventListener("load", () => {
+            if ((detail.parentElement === logContainer || detail.closest?.("#logContainer") === logContainer) && logContainer.scrollTop === conversationFollowScrollTop) {
+                followConversation(wasFollowing);
+            }
+        }, { once: true });
+    }
+}
+
 function setWorkerStatus(workerId, stateName, text) {
     if (!workerId || workerId === selectedWorkerId) {
         setStatus(stateName, text);
@@ -575,15 +721,19 @@ function setWorkerStatus(workerId, stateName, text) {
     }
     const state = ensureWorkerViewState(workerId);
     state.statusIndicator.className = `status-dot status-${stateName}`;
-    state.statusTextElement.textContent = text;
+    const owner = stateName === "running" ? workerOwnerName(workerId) : "";
+    state.statusTextElement.textContent = owner ? `${owner} · ${text}` : text;
 }
 
 function updateTaskControls() {
     const selectedRunning = Boolean(selectedWorkerId && activeWorkerIds.has(selectedWorkerId));
     const selectedOccupied = Boolean(selectedWorkerId && occupiedWorkerIds.has(selectedWorkerId));
-    btnRun.disabled = selectedRunning || selectedOccupied || !selectedWorkerId;
-    btnStop.disabled = !selectedRunning;
-    manualControlButton.disabled = selectedRunning || selectedOccupied || !selectedWorkerId;
+    btnRun.disabled = selectedRunning || selectedOccupied || !selectedWorkerId || !currentUserName;
+    btnStop.disabled = !canStopWorker(selectedWorkerId);
+    btnStop.title = selectedRunning && !canStopWorker(selectedWorkerId)
+        ? "Only the person who started this task can stop it" : "Stop your task";
+    manualControlButton.disabled = selectedRunning || (selectedOccupied && manualControlWorkerId !== selectedWorkerId)
+        || !selectedWorkerId || !currentUserName;
     renderWorkerTargets();
 }
 
@@ -596,6 +746,7 @@ function findSavePrompt(completionId, workerId = selectedWorkerId) {
 function setInlineSavePromptBusy(completionId, isBusy, message = "", workerId = selectedWorkerId) {
     const card = findSavePrompt(completionId, workerId);
     if (!card) return;
+    const wasFollowing = card.closest("#logContainer") && shouldFollowConversation();
     card.querySelectorAll("button").forEach((button) => {
         button.disabled = isBusy;
     });
@@ -606,7 +757,7 @@ function setInlineSavePromptBusy(completionId, isBusy, message = "", workerId = 
         pending.setAttribute("role", "status");
         pending.innerHTML = `<span class="inline-spinner" aria-hidden="true"></span><span>${message}</span>`;
         card.querySelector(".cost-saving-actions")?.appendChild(pending);
-        followConversation(true);
+        followConversation(wasFollowing);
     }
 }
 
@@ -625,6 +776,7 @@ function sendSavePromptChoice(completionId, shouldSave) {
 function resolveSavePrompt(completionId, message, state, workerId = selectedWorkerId) {
     const card = findSavePrompt(completionId, workerId);
     if (!card) return;
+    const wasFollowing = card.closest("#logContainer") && shouldFollowConversation();
     card.classList.add(`is-${state}`);
     const actions = card.querySelector(".cost-saving-actions");
     actions.innerHTML = "";
@@ -632,10 +784,11 @@ function resolveSavePrompt(completionId, message, state, workerId = selectedWork
     result.className = "cost-saving-result";
     result.textContent = message;
     actions.appendChild(result);
-    followConversation(true);
+    followConversation(wasFollowing);
 }
 
 function renderSavePrompt(data, container = logContainer) {
+    const wasFollowing = container === logContainer && shouldFollowConversation();
     container.querySelector(".conversation-empty")?.remove();
     const card = document.createElement("section");
     card.className = "cost-saving-card";
@@ -656,7 +809,7 @@ function renderSavePrompt(data, container = logContainer) {
     const meta = document.createElement("p");
     meta.className = "cost-saving-meta";
     const machine = workerLabel(data.worker_id);
-    meta.textContent = `${data.task_description}\n${machine ? `Machine: ${machine} · ` : ""}${data.step_count} replayable steps`;
+    meta.textContent = `${data.task_description}\n${data.test_case_id ? `Test Case ID: ${data.test_case_id} · ` : ""}${machine ? `Machine: ${machine} · ` : ""}${data.step_count} replayable steps`;
     const actions = document.createElement("div");
     actions.className = "cost-saving-actions";
     const discard = document.createElement("button");
@@ -673,7 +826,7 @@ function renderSavePrompt(data, container = logContainer) {
     content.append(eyebrow, title, copy, meta, actions);
     card.append(icon, content);
     container.appendChild(card);
-    if (container === logContainer) followConversation(true);
+    followConversation(wasFollowing);
 }
 
 function workerLabel(workerId) {
@@ -721,156 +874,14 @@ function streamText(element, text, speed = 9) {
     });
     streamDone.finish = () => {
         if (finished) return;
+        const wasFollowing = shouldFollowConversation();
         finished = true;
         element.textContent = content;
         element.classList.remove("is-streaming");
-        followConversation(true);
+        followConversation(wasFollowing);
         resolveStream();
     };
     return streamDone;
-}
-
-function appendConversationMessage(role, text, options = {}) {
-    removeConversationEmptyState();
-    const wasFollowing = shouldFollowConversation();
-    const message = document.createElement("article");
-    message.className = `conversation-message message-${role}`;
-
-    const avatar = document.createElement("div");
-    avatar.className = "conversation-avatar";
-    avatar.textContent = role === "user" ? "You" : "✦";
-
-    const content = document.createElement("div");
-    content.className = "conversation-message-content";
-    const meta = document.createElement("div");
-    meta.className = "conversation-message-meta";
-    const label = document.createElement("strong");
-    label.textContent = options.label || (role === "user" ? "You" : "Assistant");
-    meta.appendChild(label);
-    const machine = workerLabel(options.workerId);
-    if (machine) {
-        const machineTag = document.createElement("span");
-        machineTag.textContent = machine;
-        meta.appendChild(machineTag);
-    }
-    const body = document.createElement("div");
-    body.className = "conversation-message-body";
-    content.append(meta, body);
-    message.append(avatar, content);
-    logContainer.appendChild(message);
-    if (options.stream) {
-        message.streamDone = streamText(body, text);
-    } else {
-        body.textContent = text;
-        message.streamDone = Promise.resolve();
-    }
-    if (wasFollowing) followConversation(true);
-    return message;
-}
-
-function renderThinking(data) {
-    const key = streamKey(data);
-    const streamed = liveThinkingBlocks.get(key);
-    if (streamed) {
-        const body = streamed.querySelector(".thinking-content");
-        const finalText = data.messages.join("\n\n");
-        if (finalText) body.textContent = finalText;
-        body.classList.remove("is-streaming");
-        streamed.streamDone = Promise.resolve();
-        liveThinkingBlocks.delete(key);
-        followConversation(true);
-        return streamed.streamDone;
-    }
-    removeConversationEmptyState();
-    const wasFollowing = shouldFollowConversation();
-    const details = document.createElement("details");
-    details.className = "thinking-block";
-    details.open = true;
-    const summary = document.createElement("summary");
-    const title = document.createElement("span");
-    title.textContent = `Thinking · Round ${data.iteration || "?"}`;
-    const machine = document.createElement("small");
-    machine.textContent = workerLabel(data.worker_id);
-    summary.append(title, machine);
-    const body = document.createElement("div");
-    body.className = "thinking-content";
-    body.textContent = data.messages.join("\n\n");
-    details.append(summary, body);
-    logContainer.appendChild(details);
-    details.streamDone = Promise.resolve();
-    if (wasFollowing) followConversation(true);
-    return details.streamDone;
-}
-
-function renderAssistantOutput(data) {
-    const key = streamKey(data);
-    const streamed = liveAssistantMessages.get(key);
-    if (streamed) {
-        const body = streamed.querySelector(".conversation-message-body");
-        if (data.text && body.textContent !== data.text) body.textContent = data.text;
-        body.classList.remove("is-streaming");
-        logContainer.querySelectorAll(".thinking-block[open]").forEach((item) => {
-            item.open = false;
-        });
-        liveAssistantMessages.delete(key);
-        followConversation(true);
-        return Promise.resolve();
-    }
-    const thinkingBlocks = [...logContainer.querySelectorAll(".thinking-block[open]")];
-    const pendingStreams = thinkingBlocks.map((item) => item.streamDone || Promise.resolve());
-    return Promise.all(pendingStreams).then(() => {
-        thinkingBlocks.forEach((item) => {
-            item.open = false;
-        });
-        const message = appendConversationMessage("assistant", data.text, {
-            label: `Assistant · Round ${data.iteration || "?"}`,
-            workerId: data.worker_id,
-            stream: false,
-        });
-        return message.streamDone;
-    });
-}
-
-function renderReasoningDelta(data) {
-    const key = streamKey(data);
-    let details = liveThinkingBlocks.get(key);
-    if (!details) {
-        removeConversationEmptyState();
-        details = document.createElement("details");
-        details.className = "thinking-block";
-        details.open = true;
-        const summary = document.createElement("summary");
-        const title = document.createElement("span");
-        title.textContent = `Thinking · Round ${data.iteration || "?"}`;
-        const machine = document.createElement("small");
-        machine.textContent = workerLabel(data.worker_id);
-        summary.append(title, machine);
-        const body = document.createElement("div");
-        body.className = "thinking-content is-streaming";
-        details.append(summary, body);
-        logContainer.appendChild(details);
-        liveThinkingBlocks.set(key, details);
-    }
-    const wasFollowing = shouldFollowConversation();
-    details.querySelector(".thinking-content").textContent += data.delta || "";
-    if (wasFollowing) followConversation(true);
-}
-
-function renderAssistantOutputDelta(data) {
-    const key = streamKey(data);
-    let message = liveAssistantMessages.get(key);
-    if (!message) {
-        message = appendConversationMessage("assistant", "", {
-            label: `Assistant · Round ${data.iteration || "?"}`,
-            workerId: data.worker_id,
-            stream: false,
-        });
-        message.querySelector(".conversation-message-body").classList.add("is-streaming");
-        liveAssistantMessages.set(key, message);
-    }
-    const wasFollowing = shouldFollowConversation();
-    message.querySelector(".conversation-message-body").textContent += data.delta || "";
-    if (wasFollowing) followConversation(true);
 }
 
 const ACTIVITY_CATEGORY_LABELS = {
@@ -898,11 +909,12 @@ function activityCategory(message, level = "info") {
     return "general";
 }
 
-function getActivityGroup(workerId, container = logContainer, category = "general") {
+function getActivityGroup(workerId, container = logContainer, category = "general", forceNew = false) {
+    container = conversationContentContainer(container);
     const key = workerId || "system";
     let group = container.lastElementChild;
     if (
-        !group?.classList.contains("activity-group")
+        forceNew || !group?.classList.contains("activity-group")
         || group.dataset.workerId !== key
         || group.dataset.category !== category
     ) {
@@ -932,12 +944,133 @@ function getActivityGroup(workerId, container = logContainer, category = "genera
     return group;
 }
 
-function addActivity(message, level = "info", workerId = "", container = logContainer, animate = true) {
+function markdownInline(text) {
+    const tokens = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*/g;
+    let html = "";
+    let offset = 0;
+    for (const match of text.matchAll(tokens)) {
+        html += escapeAttr(text.slice(offset, match.index));
+        const tag = match[1] !== undefined ? "code" : match[4] !== undefined ? "em" : "strong";
+        html += `<${tag}>${escapeAttr(match[1] ?? match[2] ?? match[3] ?? match[4])}</${tag}>`;
+        offset = match.index + match[0].length;
+    }
+    return html + escapeAttr(text.slice(offset));
+}
+
+function markdownTableCells(line) {
+    let row = line.trim();
+    if (row.startsWith("|")) row = row.slice(1);
+    if (row.endsWith("|") && !row.endsWith("\\|")) row = row.slice(0, -1);
+    const cells = [];
+    let cell = "";
+    let inCode = false;
+    for (let i = 0; i < row.length; i++) {
+        const char = row[i];
+        if (char === "\\" && row[i + 1] === "|") {
+            cell += "|";
+            i++;
+        } else if (char === "|" && !inCode) {
+            cells.push(cell.trim());
+            cell = "";
+        } else {
+            if (char === "`") inCode = !inCode;
+            cell += char;
+        }
+    }
+    cells.push(cell.trim());
+    return cells;
+}
+
+function renderConversationMarkdown(message) {
+    const source = String(message);
+    const lines = source.replace(/\r\n?/g, "\n").split("\n");
+    const tableAt = index => {
+        if (!lines[index]?.includes("|") || !lines[index + 1]?.includes("|")) return null;
+        const headers = markdownTableCells(lines[index]);
+        const separators = markdownTableCells(lines[index + 1]);
+        return headers.length === separators.length && separators.every(cell => /^:?-{3,}:?$/.test(cell))
+            ? headers : null;
+    };
+    const blockAt = index => /^\s*(?:#{1,6}\s|```|[-*+]\s|\d+[.)]\s)/.test(lines[index]) || tableAt(index);
+    if (!lines.some((line, index) => blockAt(index))
+        && !/`[^`\n]+`|\*\*[^*\n]+\*\*|__[^_\n]+__/.test(source)) return null;
+    const blocks = [];
+    let index = 0;
+    while (index < lines.length) {
+        const line = lines[index];
+        if (!line.trim()) {
+            index++;
+            continue;
+        }
+        if (/^\s*```/.test(line)) {
+            const code = [];
+            index++;
+            while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) code.push(lines[index++]);
+            if (index < lines.length) index++;
+            blocks.push(`<pre><code>${escapeAttr(code.join("\n"))}</code></pre>`);
+            continue;
+        }
+        const heading = /^\s*(#{1,6})\s+(.+)$/.exec(line);
+        if (heading) {
+            blocks.push(`<h${heading[1].length}>${markdownInline(heading[2])}</h${heading[1].length}>`);
+            index++;
+            continue;
+        }
+        const headers = tableAt(index);
+        if (headers) {
+            index += 2;
+            const rows = [];
+            while (index < lines.length && lines[index].includes("|")) {
+                const cells = markdownTableCells(lines[index]);
+                if (cells.length !== headers.length) break;
+                rows.push(`<tr>${cells.map(cell => `<td>${markdownInline(cell)}</td>`).join("")}</tr>`);
+                index++;
+            }
+            blocks.push(`<div class="markdown-table-scroll"><table><thead><tr>${headers.map(cell =>
+                `<th scope="col">${markdownInline(cell)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`);
+            continue;
+        }
+        const list = /^\s*(?:([-*+])\s+|(\d+)[.)]\s+)(.+)$/.exec(line);
+        if (list) {
+            const ordered = list[2] !== undefined;
+            const pattern = ordered ? /^\s*\d+[.)]\s+(.+)$/ : /^\s*[-*+]\s+(.+)$/;
+            const items = [];
+            while (index < lines.length) {
+                const item = pattern.exec(lines[index]);
+                if (!item) break;
+                items.push(`<li>${markdownInline(item[1])}</li>`);
+                index++;
+            }
+            const tag = ordered ? "ol" : "ul";
+            const start = ordered ? ` start="${Number(list[2])}"` : "";
+            blocks.push(`<${tag}${start}>${items.join("")}</${tag}>`);
+            continue;
+        }
+        const paragraph = [line];
+        index++;
+        while (index < lines.length && lines[index].trim() && !blockAt(index)) paragraph.push(lines[index++]);
+        blocks.push(`<p>${paragraph.map(markdownInline).join("<br>")}</p>`);
+    }
+    return blocks.join("");
+}
+
+function renderActivityMarkdown(element, message) {
+    const html = renderConversationMarkdown(message);
+    if (html === null) return false;
+    element.innerHTML = html;
+    element.classList.add("activity-markdown");
+    element.activityRawText = String(message);
+    return true;
+}
+
+function addActivity(message, level = "info", workerId = "", container = logContainer, animate = true, timestamp = null) {
     if (container === logContainer) activeActivityStream?.finish?.();
     const wasFollowing = container === logContainer && shouldFollowConversation();
     const category = activityCategory(message, level);
-    if (category === "usage") return addUsage(message, workerId);
-    const group = getActivityGroup(workerId, container, category);
+    if (category === "usage" && container !== document.getElementById("reportLogContainer")) return addUsage(message, workerId);
+    const screenshotRound = /Sending screenshot to AI for analysis \(round (\d+)\)/i.exec(String(message));
+    const group = getActivityGroup(workerId, container, category, Boolean(screenshotRound));
+    if (screenshotRound) group.dataset.executionRound = screenshotRound[1];
     const entry = document.createElement("div");
     entry.className = `activity-entry activity-${level}`;
     if (/AI (?:says|thinking):/i.test(String(message))) {
@@ -947,16 +1080,19 @@ function addActivity(message, level = "info", workerId = "", container = logCont
     dot.className = "activity-dot";
     const text = document.createElement("span");
     const time = document.createElement("time");
-    time.textContent = new Date().toLocaleTimeString("en-US", {
+    time.textContent = timestamp === null ? new Date().toLocaleTimeString("en-US", {
         hour12: false,
         hour: "2-digit",
         minute: "2-digit",
-    });
+    }) : formatLogTime(timestamp);
     entry.append(dot, text, time);
     group.querySelector(".activity-entries").appendChild(entry);
     group.querySelector("summary small").textContent = String(message).slice(0, 80);
-    if (wasFollowing) followConversation(true);
-    entry.streamDone = animate ? streamText(text, message, 7) : Promise.resolve(text.textContent = message);
+    const formatted = (category === "ai" || level === "ai") && renderActivityMarkdown(text, message);
+    if (formatted) animate = false;
+    if (!animate && !formatted) text.textContent = message;
+    followConversation(wasFollowing);
+    entry.streamDone = animate ? streamText(text, message, 7) : Promise.resolve();
     if (!animate) return entry;
     activeActivityStream = entry.streamDone;
     entry.streamDone.then(() => {
@@ -1016,6 +1152,7 @@ function addUsage(message, workerId = selectedWorkerId) {
 }
 
 function appendLiveActivityDelta(data, streams, label) {
+    const wasFollowing = workerConversationContainer(data.worker_id) === logContainer && shouldFollowConversation();
     const key = streamKey(data);
     let entry = streams.get(key);
     if (!entry) {
@@ -1028,10 +1165,11 @@ function appendLiveActivityDelta(data, streams, label) {
     entry.closest(".activity-group")?.querySelector("summary small")?.replaceChildren(
         document.createTextNode(text.textContent.slice(0, 80))
     );
-    if (entry.closest("#logContainer")) followConversation(true);
+    if (entry.closest("#logContainer")) followConversation(wasFollowing);
 }
 
 function finalizeLiveActivityStream(data, streams, label, messages = []) {
+    const wasFollowing = workerConversationContainer(data.worker_id) === logContainer && shouldFollowConversation();
     const key = streamKey(data);
     const entry = streams.get(key);
     if (!entry) {
@@ -1039,25 +1177,13 @@ function finalizeLiveActivityStream(data, streams, label, messages = []) {
         return;
     }
     const text = entry.children[1];
-    text.textContent = `${label}${messages.join("\n\n")}`;
+    const message = `${label}${messages.join("\n\n")}`;
+    if (!renderActivityMarkdown(text, message)) text.textContent = message;
     entry.closest(".activity-group")?.querySelector("summary small")?.replaceChildren(
-        document.createTextNode(text.textContent.slice(0, 80))
+        document.createTextNode(message.slice(0, 80))
     );
     streams.delete(key);
-    if (entry.closest("#logContainer")) followConversation(true);
-}
-
-function clearLiveActivityStreams(workerId, streamCollections = [liveAssistantMessages, liveThinkingBlocks]) {
-    const prefix = `${workerId || "local"}:`;
-    streamCollections.forEach((streams) => {
-        for (const [key, entry] of streams) {
-            if (!key.startsWith(prefix)) continue;
-            const group = entry.closest(".activity-group");
-            entry.remove();
-            if (group && !group.querySelector(".activity-entry")) group.remove();
-            streams.delete(key);
-        }
-    });
+    if (entry.closest("#logContainer")) followConversation(wasFollowing);
 }
 
 function addLog(message, level = "info") {
@@ -1065,7 +1191,7 @@ function addLog(message, level = "info") {
 }
 
 function clearLog() {
-    resetConversationRenderQueue();
+    resetConversationActivity();
     stopConversationIdleIndicator();
     logContainer.innerHTML = '<div class="conversation-empty"><span>✦</span><p>Conversation cleared</p></div>';
     usageContainer.innerHTML = '<p class="empty-hint">No usage yet</p>';
@@ -1332,7 +1458,7 @@ function selectWorker(workerId) {
     releaseManualControl();
     stopConversationIdleIndicator(selectedWorkerId);
     saveSelectedWorkerView();
-    resetConversationRenderQueue();
+    resetConversationActivity();
     selectedWorkerId = workerId;
     restoreSelectedWorkerView();
     renderWorkerTargets();
@@ -1373,6 +1499,12 @@ async function loadWorkers({ retryEmpty = true } = {}) {
         }
         if (generation !== workerLoadGeneration) return;
         workers = data.workers || [];
+        workerOwnerNames.clear();
+        workers.forEach((worker) => {
+            if (worker.busy && worker.owner_name) workerOwnerNames.set(worker.worker_id, worker.owner_name);
+            if (worker.busy && worker.control_mode === "task") activeWorkerIds.add(worker.worker_id);
+            else activeWorkerIds.delete(worker.worker_id);
+        });
         occupiedWorkerIds = new Set(
             workers
                 .filter((worker) => worker.busy && worker.control_mode !== "task" && !activeWorkerIds.has(worker.worker_id))
@@ -1408,7 +1540,7 @@ function renderWorkerTargets() {
     }
     machineTargetList.innerHTML = workers.map((worker) => `
         <button type="button" class="machine-target-item ${worker.worker_id === selectedWorkerId ? "selected" : ""} ${activeWorkerIds.has(worker.worker_id) || worker.status === "running" ? "running" : occupiedWorkerIds.has(worker.worker_id) ? "occupied" : "free"}" data-worker-id="${escapeAttr(worker.worker_id)}" aria-pressed="${worker.worker_id === selectedWorkerId}">
-        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height}</small></span></button>`).join("");
+        <span><strong>${escapeHtml(worker.name)}</strong><small>${worker.display_width} x ${worker.display_height} · ${escapeHtml(workerStatusLabel(worker))}</small></span></button>`).join("");
     machineTargetList.querySelectorAll(".machine-target-item").forEach((item) => {
         item.addEventListener("click", () => selectWorker(item.dataset.workerId));
     });
@@ -1445,7 +1577,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         machineScreenGrid.dataset.workerIds = visibleWorkerIds;
         machineScreenGrid.classList.toggle("single-machine", screenWorkers.length === 1);
         machineScreenGrid.innerHTML = screenWorkers.map((worker) => `
-            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${activeWorkerIds.has(worker.worker_id) || worker.status === "running" ? "Running" : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free"}</small></header>
+            <article class="machine-screen-card" data-worker-id="${escapeAttr(worker.worker_id)}"><header><strong>${escapeHtml(worker.name)}</strong><small>${escapeHtml(workerStatusLabel(worker))}</small></header>
             <video data-worker-id="${escapeAttr(worker.worker_id)}" aria-label="${escapeAttr(worker.name)} live WebRTC screen" autoplay muted playsinline hidden></video>
             <img data-worker-id="${escapeAttr(worker.worker_id)}" alt="${escapeAttr(worker.name)} fallback screen" draggable="false" hidden></article>`).join("");
     }
@@ -1453,9 +1585,7 @@ function renderMachineScreens(workerId = selectedWorkerId, generation = frameStr
         const status = machineScreenGrid.querySelector(
             `.machine-screen-card[data-worker-id="${CSS.escape(worker.worker_id)}"] header small`
         );
-        if (status) status.textContent = activeWorkerIds.has(worker.worker_id) || worker.status === "running"
-            ? "Running"
-            : occupiedWorkerIds.has(worker.worker_id) ? "Busy" : "Free";
+        if (status) status.textContent = workerStatusLabel(worker);
     });
     if (!usingFrameFallback) return;
     const frameTime = Date.now();
@@ -1690,7 +1820,8 @@ function setManualControlState(workerId) {
     machineScreenViewport.classList.toggle("manual-control-active", active);
     manualControlButton.classList.toggle("is-active", active);
     manualControlButton.textContent = active ? "Release Control" : "Take Control";
-    manualControlButton.disabled = !selectedWorkerId || activeWorkerIds.has(selectedWorkerId);
+    manualControlButton.disabled = !currentUserName || !selectedWorkerId || activeWorkerIds.has(selectedWorkerId)
+        || (occupiedWorkerIds.has(selectedWorkerId) && !active);
     manualControlStatus.textContent = active
         ? "Manual control active · Press Esc to release"
         : "Live view · View only";
@@ -1698,9 +1829,10 @@ function setManualControlState(workerId) {
 }
 
 function requestManualControl() {
-    if (!selectedWorkerId || activeWorkerIds.has(selectedWorkerId) || !ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!currentUserName || !selectedWorkerId || activeWorkerIds.has(selectedWorkerId) || !ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({
         action: "manual_control",
+        user_name: currentUserName,
         operation: "acquire",
         worker_id: selectedWorkerId,
     }));
@@ -2090,6 +2222,10 @@ function initUsageResizer() {
 
 // ════════════════════════ Task Operations ════════════════════════
 function startTask() {
+    if (!currentUserName) {
+        initializeIdentity();
+        return;
+    }
     if (!modelsLoaded || !availableModels.some(model => model.id === currentMode)) {
         addLog("Select an available model before starting a task", "warning");
         return;
@@ -2121,11 +2257,12 @@ function startTask() {
     releaseManualControl();
     const targetWorkerId = selectedWorkerId;
     activeWorkerIds.add(targetWorkerId);
+    workerOwnerNames.set(targetWorkerId, currentUserName);
     isRunning = true;
     updateTaskControls();
     resetUI();
     workerViewStates.delete(targetWorkerId);
-    resetConversationRenderQueue();
+    resetConversationActivity();
     stopConversationIdleIndicator();
     logContainer.innerHTML = "";
     if (streamingWorkerId !== targetWorkerId || (!remotePeerConnection && !usingFrameFallback)) {
@@ -2149,7 +2286,9 @@ function startTask() {
     ws.send(
         JSON.stringify({
             action: "run_task",
+            user_name: currentUserName,
             task: task,
+            test_case_id: document.getElementById("testCaseIdInput").value.trim(),
             team_id: taskTeamSelect.value || selectedTeamId,
             max_iterations: parseInt(maxIterations.value) || 30,
             mode: currentMode,
@@ -2162,9 +2301,9 @@ function startTask() {
 
 function stopTask() {
     const targetWorkerId = selectedWorkerId;
-    if (!targetWorkerId || !activeWorkerIds.has(targetWorkerId)) return;
+    if (!targetWorkerId || !canStopWorker(targetWorkerId)) return;
     if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ action: "stop_task", target_worker_ids: [targetWorkerId] }));
+        ws.send(JSON.stringify({ action: "stop_task", user_name: currentUserName, target_worker_ids: [targetWorkerId] }));
     }
     addWorkerLog("⚠️ Requesting task stop...", "warning", targetWorkerId);
     setWorkerStatus(targetWorkerId, "running", "Cancelling...");
@@ -2215,9 +2354,10 @@ function renderSavedTasks(tasks) {
     savedTasksList.innerHTML = tasks
         .map(
             (t) => `
-        <div class="saved-task-item" data-desc="${escapeAttr(t.task_description)}">
+        <div class="saved-task-item" data-desc="${escapeAttr(t.task_description)}" data-case-id="${escapeAttr(t.test_case_id || "")}">
             <div class="task-desc">${escapeHtml(t.task_description)}</div>
             <div class="task-meta">
+                ${t.test_case_id ? `ID: ${escapeHtml(t.test_case_id)} · ` : ""}
                 ${t.created_manually ? "Manually added" : `${t.step_count} saved steps`}  ·  ${formatDate(t.created_at)}
             </div>
         </div>
@@ -2227,12 +2367,13 @@ function renderSavedTasks(tasks) {
 
     // Attach click listeners after DOM is built so any description text is safe
     savedTasksList.querySelectorAll(".saved-task-item").forEach((el) => {
-        el.addEventListener("click", () => reuseTask(el.dataset.desc));
+        el.addEventListener("click", () => reuseTask(el.dataset.desc, el.dataset.caseId));
     });
 }
 
-function reuseTask(description) {
+function reuseTask(description, testCaseId = "") {
     taskInput.value = description;
+    document.getElementById("testCaseIdInput").value = testCaseId;
     navigateTo("agent");
     addLog(`📦 Loaded saved task: ${description}`, "info");
 }
@@ -2460,7 +2601,7 @@ function renderTeamTasks(tasks) {
         const steps = task.steps || [];
         const executionSteps = steps.length
             ? `<details class="testcase-step-details">
-                <summary>Execution steps (${steps.length})</summary>
+                <summary>Execution Actions (${steps.length})</summary>
                 <ol class="testcase-steps">${steps.map((step, index) => {
                 const reasons = Array.isArray(step.reason) ? step.reason : [step.reason].filter(Boolean);
                 const purpose = step.purpose || reasons.join(" / ");
@@ -2469,22 +2610,23 @@ function renderTeamTasks(tasks) {
                     ? `Test step${testIndices.length > 1 ? "s" : ""}${testIndices.length ? ` ${testIndices.join(", ")}` : ""}: ${step.test_step_description}`
                     : "";
                 return `<li>
-                    <div class="testcase-step-header"><strong>Step ${step.replay_index || index + 1}${purpose ? `: ${escapeHtml(purpose)}` : ""}</strong><button type="button" class="btn-small testcase-step-edit" data-task-id="${escapeAttr(task.task_id)}" data-step-position="${index}" aria-label="Edit execution step ${index + 1}">Edit</button></div>
+                    <div class="testcase-step-header"><strong>Action ${step.replay_index || index + 1}${purpose ? `: ${escapeHtml(purpose)}` : ""}</strong><button type="button" class="btn-small testcase-step-edit" data-task-id="${escapeAttr(task.task_id)}" data-step-position="${index}" aria-label="Edit execution action ${index + 1}">Edit</button></div>
                     <span>${escapeHtml(step.action_detail || step.action_type || "Action details unavailable")}</span>
                     ${step.expected_outcome ? `<span class="testcase-step-expected">Expected: ${escapeHtml(step.expected_outcome)}</span>` : ""}
-                    ${step.observed_outcome ? `<span class="testcase-step-context">${step.observation_source === "user" ? "Edited observation" : "Original observation"} (historical): ${escapeHtml(step.observed_outcome)}</span>` : ""}
+                    ${typeof step.original_expected_outcome === "string" ? `<span class="testcase-step-context">Original Expected (historical): ${escapeHtml(step.original_expected_outcome || "—")}</span>` : step.observed_outcome ? `<span class="testcase-step-context">${step.observation_source === "user" ? "Edited observation" : "Original observation"} (historical): ${escapeHtml(step.observed_outcome)}</span>` : ""}
                     ${testContext ? `<span class="testcase-step-context">${escapeHtml(testContext)}</span>` : ""}
                     ${step.manual_edit_at ? '<span class="testcase-step-edited">Manually edited · Not a new execution result</span>' : ""}
                 </li>`;
             }).join("")}</ol>
             </details>`
-            : '<p class="testcase-no-steps">No successful execution steps saved yet.</p>';
+            : '<p class="testcase-no-steps">No successful execution actions saved yet.</p>';
         return `
         <article class="testcase-item">
             <div class="testcase-header">
                 <button type="button" class="testcase-load" data-task-id="${escapeAttr(task.task_id)}">
+                    <span class="testcase-id">Test Case ID: <span>${escapeHtml(task.test_case_id || "")}</span></span>
                     <span class="testcase-title">${escapeHtml(task.task_description)}</span>
-                    <span class="testcase-meta">${task.created_manually && !steps.length ? "Manually added" : `${task.step_count} saved steps`} · ${formatDate(task.created_at)}</span>
+                    <span class="testcase-meta">${task.created_manually && !steps.length ? "Manually added" : `${task.step_count} saved actions`} · ${formatDate(task.created_at)}</span>
                 </button>
                 <div class="testcase-actions">
                     <button type="button" class="btn-small testcase-edit" data-task-id="${escapeAttr(task.task_id)}" aria-label="Edit test case">Edit</button>
@@ -2496,7 +2638,7 @@ function renderTeamTasks(tasks) {
     }).join("");
     teamTasksList.querySelectorAll(".testcase-load").forEach((element) => {
         const task = tasks.find((item) => item.task_id === element.dataset.taskId);
-        element.addEventListener("click", () => reuseTask(task.task_description));
+        element.addEventListener("click", () => reuseTask(task.task_description, task.test_case_id || ""));
     });
     teamTasksList.querySelectorAll(".testcase-edit").forEach((element) => {
         const task = tasks.find((item) => item.task_id === element.dataset.taskId);
@@ -2516,7 +2658,7 @@ function editExecutionStep(task, position) {
     if (savingExecutionStep || !task?.steps?.[position]) return;
     editingExecutionStep = { task, position, teamId: task.team_id || selectedTeamId };
     const step = task.steps[position];
-    document.getElementById("executionStepEditorTitle").textContent = `Edit execution step ${step.replay_index || position + 1}`;
+    document.getElementById("executionStepEditorTitle").textContent = `Edit execution action ${step.replay_index || position + 1}`;
     for (const [id, field] of [
         ["editStepPurpose", "purpose"], ["editStepActionDetail", "action_detail"],
         ["editStepExpected", "expected_outcome"], ["editStepObserved", "observed_outcome"],
@@ -2526,6 +2668,10 @@ function editExecutionStep(task, position) {
     document.getElementById("editStepReasons").value = JSON.stringify(reasons, null, 2);
     document.getElementById("editStepActions").value = JSON.stringify(step.action_raw || {}, null, 2);
     document.getElementById("editStepTestIndices").value = (step.test_step_indices || []).join(", ");
+    const hasOriginalExpected = typeof step.original_expected_outcome === "string";
+    document.getElementById("editStepOriginalExpected").value = step.original_expected_outcome || "";
+    document.getElementById("editStepOriginalExpectedField").hidden = !hasOriginalExpected;
+    document.getElementById("editStepObservedField").hidden = hasOriginalExpected;
     document.getElementById("executionStepEditorError").textContent = "";
     document.getElementById("executionStepEditor").hidden = false;
     document.getElementById("editStepPurpose").focus();
@@ -2570,8 +2716,8 @@ async function saveExecutionStepEdit(event) {
         });
         const data = await response.json();
         if (!response.ok) {
-            const detail = Array.isArray(data.detail) ? data.detail.map((item) => `${item.loc?.slice(1).join(".") || "Step"}: ${item.msg}`).join("; ") : data.detail;
-            throw new Error(response.status === 409 ? "This test case changed since you opened it. Your draft is kept. Cancel and reopen the step to load the latest version." : detail || "Unable to save execution step");
+            const detail = Array.isArray(data.detail) ? data.detail.map((item) => `${item.loc?.slice(1).join(".") || "Action"}: ${item.msg}`).join("; ") : data.detail;
+            throw new Error(response.status === 409 ? "This test case changed since you opened it. Your draft is kept. Cancel and reopen the action to load the latest version." : detail || "Unable to save execution action");
         }
         savingExecutionStep = false;
         closeExecutionStepEditor();
@@ -2610,6 +2756,7 @@ async function createTestCase(event) {
 function editTestCase(task) {
     editingTestCase = task;
     document.getElementById("editTestCaseDescription").value = task.task_description;
+    document.getElementById("editTestCaseId").value = task.test_case_id || "";
     document.getElementById("testCaseEditor").hidden = false;
     document.getElementById("editTestCaseDescription").focus();
 }
@@ -2623,17 +2770,19 @@ async function saveTestCaseEdit(event) {
     event.preventDefault();
     if (!editingTestCase) return;
     const taskDescription = document.getElementById("editTestCaseDescription").value.trim();
+    const testCaseId = document.getElementById("editTestCaseId").value.trim();
     if (!taskDescription) return;
-    if (taskDescription === editingTestCase.task_description.trim()) {
+    if (taskDescription === editingTestCase.task_description.trim()
+        && testCaseId === (editingTestCase.test_case_id || "")) {
         closeTestCaseEditor();
         return;
     }
 
     try {
-        const response = await fetch(`/api/teams/${encodeURIComponent(selectedTeamId)}/tasks/${encodeURIComponent(editingTestCase.task_id)}`, {
+        const response = await fetch(`/api/teams/${encodeURIComponent(editingTestCase.team_id || selectedTeamId)}/tasks/${encodeURIComponent(editingTestCase.task_id)}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ task_description: taskDescription }),
+            body: JSON.stringify({ task_description: taskDescription, test_case_id: testCaseId }),
         });
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || "Unable to edit test case");
@@ -2722,6 +2871,15 @@ function selectAllReportTeams(checked) {
     renderReports();
 }
 
+function reportExecutionLabel(report) {
+    switch (report.execution_type) {
+        case "full_ai": return "Full AI";
+        case "cost_saving": return "Cost saving";
+        case "cost_saving_ai": return "Cost saving + AI";
+        default: return "Unknown";
+    }
+}
+
 function renderReports(reports) {
     if (reports !== undefined) {
         reportRecords = reports;
@@ -2747,7 +2905,7 @@ function renderReports(reports) {
         const team = teams.find((item) => item.team_id === report.team_id);
         return `<article class="report-row">
             <button type="button" class="report-open" data-report-id="${escapeAttr(report.report_id)}" aria-label="Open report for ${escapeAttr(report.task_description)}">
-                <strong title="${escapeAttr(report.task_description)}">${escapeHtml(report.task_description)}</strong>
+                <div class="report-case"><strong title="${escapeAttr(report.task_description)}"><span class="report-test-case-id" title="Test Case ID: ${escapeAttr(report.test_case_id || "—")}">${escapeHtml(report.test_case_id || "—")}</span> ${escapeHtml(report.task_description)}</strong><span class="report-execution-badge">${reportExecutionLabel(report)}</span></div>
                 <span>${escapeHtml(team?.name || "Unknown team")}</span>
                 <span class="status-badge ${report.status === "success" ? "success" : "failed"}">${escapeHtml(report.status.charAt(0).toUpperCase() + report.status.slice(1))}</span>
                 <span>${report.total_steps}</span><span>$${Number(report.total_cost_usd || 0).toFixed(6)}</span>
@@ -2814,9 +2972,9 @@ async function openReport(reportId) {
         const report = data.report;
         const team = teams.find((item) => item.team_id === report.team_id);
         document.getElementById("reportDetailTitle").textContent = report.task_description;
-        document.getElementById("reportDetailMeta").textContent = `${team?.name || "Unknown team"} · ${report.worker_id || "Local controller"} · ${report.status} · ${formatDate(report.created_at)} · ${report.mode}`;
+        document.getElementById("reportDetailMeta").textContent = `Test Case ID: ${report.test_case_id || "—"} · ${team?.name || "Unknown team"} · ${report.worker_id || "Local controller"} · ${report.status} · ${reportExecutionLabel(report)} · ${formatDate(report.created_at)} · ${report.mode}`;
         document.getElementById("reportDetailMessage").textContent = report.message || "No completion message was recorded.";
-        renderReportLogs(report.logs || []);
+        renderReportLogs(report.logs || [], report);
     } catch (error) {
         if (generation !== reportDetailGeneration || !detail.open) return;
         document.getElementById("reportDetailTitle").textContent = "Unable to load execution log";
@@ -2831,22 +2989,93 @@ function closeReportDetail() {
     if (detail?.open) detail.close();
 }
 
-function renderReportLogs(logs) {
+function parseNumberedCase(text) {
+    const matches = [...String(text || "").matchAll(/^\s*(\d+)[.)]\s*(\S[^\r\n]*)/gm)];
+    return new Map(matches.map((match, index) => [Number(match[1]),
+        String(text).slice(match.index + match[0].indexOf(match[2]), matches[index + 1]?.index ?? String(text).length).trim()]));
+}
+
+function renderReportLogs(logs, report = {}) {
     const logContainer = document.getElementById("reportLogContainer");
     logContainer.innerHTML = "";
     if (!logs.length) {
         logContainer.innerHTML = '<p class="empty-hint">This older report does not have a stored execution log.</p>';
         return;
     }
-    logs.forEach((log) => {
-        const entry = document.createElement("div");
-        entry.className = `report-log-entry log-${log.level || "info"}`;
-        const timestamp = document.createElement("time");
-        timestamp.textContent = formatLogTime(log.timestamp);
-        const message = document.createElement("span");
-        message.textContent = log.message || "";
-        entry.append(timestamp, message);
-        logContainer.appendChild(entry);
+    const optimizedLog = logs.find(log => String(log.message || "").includes("Optimised test case:\n"));
+    const unchanged = logs.some(log => String(log.message || "").includes("no changes needed, using original"));
+    const optimizedText = optimizedLog?.message.split("Optimised test case:\n")[1] || (unchanged ? report.task_description : "") || "";
+    const steps = parseNumberedCase(optimizedText);
+    const originals = parseNumberedCase(report.task_description);
+    if (!originals.size && report.task_description) originals.set(1, report.task_description.trim());
+    const legacyStep = index => ({
+        step_index: index,
+        step_description: steps.get(index) || "",
+        original_step_indices: [...originals].filter(([, text]) => text === steps.get(index)).map(([source]) => source),
+    });
+    const stepAnchors = new Map();
+    let pendingAnchors = [];
+    let pendingRound = null;
+    let scanningReplay = false;
+    logs.forEach((log, position) => {
+        const message = String(log.message || "");
+        if (log.status === "replaying" || message === "Status: replaying" || message === "📡 Replaying cached actions...") {
+            scanningReplay = true;
+            pendingAnchors = [];
+        }
+        if (log.status === "analyzing_testcase" || /Cache replay failed|Sending test case to AI for analysis/.test(message)) {
+            scanningReplay = false;
+            pendingAnchors = [];
+        }
+        if (scanningReplay || log.phase === "replay_verification") return;
+        const sending = /Sending screenshot to AI for analysis \(round (\d+)\)/i.exec(message);
+        if (sending) {
+            pendingAnchors = [position];
+            pendingRound = Number(sending[1]);
+        } else if (log.image_url) {
+            if (!Number.isSafeInteger(log.iteration) || pendingRound !== log.iteration) pendingAnchors = [];
+            pendingAnchors.push(position);
+            pendingRound = log.iteration;
+        }
+        const declared = /\bCURRENT_STEP\s*(?:\*\*)?\s*:\s*(\d+)/i.exec(message);
+        const action = /^(?:✅ |❌ )?Step (\d+)(?::| Succeeded:| Failed:)/.exec(message);
+        const index = declared ? Number(declared[1]) : action && !message.includes("[Replay]") && steps.has(Number(action[1])) ? Number(action[1]) : null;
+        const progress = log.type === "test_step" ? log : index ? legacyStep(index) : null;
+        if (progress && Number.isSafeInteger(progress.step_index) && progress.step_index > 0) {
+            for (const anchor of pendingAnchors) stepAnchors.set(anchor, progress);
+            pendingAnchors = [];
+        }
+    });
+    let legacyReplay = false;
+    logs.forEach((log, position) => {
+        const rawMessage = String(log.message || "");
+        if (log.status === "replaying" || rawMessage === "Status: replaying" || rawMessage === "📡 Replaying cached actions...") legacyReplay = true;
+        if (log.status === "analyzing_testcase" || /Cache replay failed|Sending test case to AI for analysis/.test(rawMessage)) legacyReplay = false;
+        if (log.type === "test_step") {
+            beginConversationStep(log, logContainer);
+            return;
+        }
+        const roundStep = stepAnchors.get(position);
+        if (roundStep && !legacyReplay) beginConversationStep(roundStep, logContainer);
+        const declaredStep = /\bCURRENT_STEP\s*(?:\*\*)?\s*:\s*(\d+)/i.exec(log.message || "");
+        const legacyAction = /^(?:✅ |❌ )?Step (\d+)(?::| Succeeded:| Failed:)/.exec(log.message || "");
+        const index = declaredStep ? Number(declaredStep[1]) : legacyAction && !legacyReplay && !rawMessage.includes("[Replay]") && steps.has(Number(legacyAction[1])) ? Number(legacyAction[1]) : null;
+        if (index && Number(logContainer.lastElementChild?.dataset.stepIndex) !== index) {
+            beginConversationStep(legacyStep(index), logContainer);
+        }
+        const image = createImageLog(log);
+        if (image) {
+            if (!legacyReplay && conversationContentContainer(logContainer) === logContainer && steps.has(1)) beginConversationStep(legacyStep(1), logContainer);
+            conversationContentContainer(logContainer).appendChild(image);
+            return;
+        }
+        let message = log.message || "";
+        if (message.startsWith("AI: ")) message = message.slice(4);
+        if (message.startsWith("Reasoning: ")) message = `💭 AI thinking: ${message.slice(11)}`;
+        message = message.replace(/^Step (\d+) Succeeded: /, "✅ Step $1: ")
+            .replace(/^Step (\d+) Failed: /, "❌ Step $1: ");
+        const level = log.level === "reasoning" || rawMessage.startsWith("AI: ") ? "ai" : log.level || "info";
+        addActivity(message, level, "", logContainer, false, log.timestamp || "");
     });
 }
 
@@ -2896,7 +3125,7 @@ document.addEventListener("DOMContentLoaded", () => {
     currentMode = document.getElementById("modelSelect").value;
     initModelManager();
     initModelPicker();
-    connectWebSocket();
+    initializeIdentity();
     loadTeams();
     loadReports();
     initLogResizer();

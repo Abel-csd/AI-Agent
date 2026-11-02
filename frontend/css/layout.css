@@ -1,0 +1,206 @@
+/* Application navigation and shared page layout. */
+
+/* 整体页面与左侧导航：整个应用的导航与页面双列外壳。 */
+.app-shell {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    height: 100vh;
+    background: var(--bg-primary);
+}
+
+/* 整体页面与左侧导航：左侧 Teams、Reports、Agent 导航栏。 */
+.app-sidebar {
+    background: #151824;
+    border-right: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+    padding: 22px 14px;
+}
+
+/* 整体页面与左侧导航：导航栏顶部应用名称与图标区。 */
+.app-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 28px;
+}
+
+/* 整体页面与左侧导航：应用名称旁的品牌图标。 */
+.brand-mark {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent-blue), var(--accent-purple));
+    color: white;
+}
+
+/* 整体页面与左侧导航：导航栏顶部应用名称与图标区（标题文字）。 */
+.app-brand h1 {
+    font-size: 1.05rem;
+}
+
+/* 整体页面与左侧导航：导航栏顶部应用名称与图标区（说明正文）；导航栏底部 Computer Use Preview 说明。 */
+.app-brand p,
+.sidebar-footer {
+    color: var(--text-muted);
+    font-size: 0.75rem;
+}
+
+/* 整体页面与左侧导航：Teams、Reports、Agent 导航按钮容器。 */
+.app-navigation {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+/* 整体页面与左侧导航：单个页面导航按钮。 */
+.nav-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    border: 0;
+    border-radius: 7px;
+    padding: 11px 12px;
+    color: var(--text-secondary);
+    background: transparent;
+    font: inherit;
+    font-size: 0.9rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* 整体页面与左侧导航：单个页面导航按钮（鼠标悬停）。 */
+.nav-item:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+}
+
+/* 整体页面与左侧导航：单个页面导航按钮（当前页面）。 */
+.nav-item.active {
+    background: rgba(79, 143, 247, 0.16);
+    color: #bcd6ff;
+}
+
+/* 整体页面与左侧导航：导航栏底部 Computer Use Preview 说明。 */
+.sidebar-footer {
+    margin-top: auto;
+    padding: 0 8px;
+}
+
+/* 整体页面与左侧导航：左侧导航右方的页面承载区。 */
+.page-host {
+    min-width: 0;
+    overflow: auto;
+}
+
+/* 整体页面与左侧导航：Teams、Reports、Agent 页面公共根容器。 */
+.page-view {
+    min-height: 100%;
+    padding: 38px 46px;
+}
+
+/* 整体页面与左侧导航：Teams、Reports、Agent 页面公共根容器（通过 hidden 隐藏）。 */
+.page-view[hidden] {
+    display: none;
+}
+
+/* 整体页面与左侧导航：Teams、Reports 页面顶部标题与操作区（顶部标题栏）。 */
+.page-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 24px;
+    max-width: 1180px;
+    margin: 0 auto 28px;
+}
+
+/* 整体页面与左侧导航：页面或弹窗标题上方的小号分类文字。 */
+.eyebrow {
+    color: var(--accent-blue);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    margin-bottom: 7px;
+}
+
+/* 整体页面与左侧导航：Teams、Reports 页面顶部标题与操作区（顶部标题栏）。 */
+.page-header h2 {
+    font-size: 1.7rem;
+    margin-bottom: 7px;
+}
+
+/* 整体页面与左侧导航：Teams、Reports 页面顶部标题与操作区（末尾项、顶部标题栏、说明正文）；页面或面板标题下方说明文字。 */
+.page-header > div > p:last-child,
+.section-subtitle {
+    color: var(--text-secondary);
+    font-size: 0.86rem;
+}
+
+/* 整体页面与左侧导航：(max-width: 760px) 响应式布局适配。 */
+@media (max-width: 760px) {
+    /* 全局：页面字体、背景、视口高度与滚动行为。 */
+    body {
+        overflow: auto;
+    }
+
+    /* 整体页面与左侧导航：整个应用的导航与页面双列外壳；适配 (max-width: 760px)。 */
+    .app-shell {
+        grid-template-columns: 1fr;
+        height: auto;
+        min-height: 100vh;
+    }
+
+    /* 整体页面与左侧导航：左侧 Teams、Reports、Agent 导航栏；适配 (max-width: 760px)。 */
+    .app-sidebar {
+        box-sizing: border-box;
+        width: 100%;
+        min-width: 0;
+        flex-direction: row;
+        align-items: center;
+        padding: 12px;
+        border-right: 0;
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    /* 整体页面与左侧导航：导航栏顶部应用名称与图标区；适配 (max-width: 760px)。 */
+    .app-brand {
+        min-width: 0;
+        padding: 0 14px 0 0;
+    }
+
+    /* 整体页面与左侧导航：导航栏顶部应用名称与图标区（说明正文）；导航栏底部 Computer Use Preview 说明；适配 (max-width: 760px)。 */
+    .app-brand p,
+    .sidebar-footer {
+        display: none;
+    }
+
+    /* 整体页面与左侧导航：Teams、Reports、Agent 导航按钮容器；适配 (max-width: 760px)。 */
+    .app-navigation {
+        min-width: 0;
+        flex: 1;
+        flex-direction: row;
+    }
+
+    /* 整体页面与左侧导航：单个页面导航按钮；适配 (max-width: 760px)。 */
+    .nav-item {
+        min-width: 0;
+        justify-content: center;
+        padding: 9px 5px;
+    }
+
+    /* 整体页面与左侧导航：Teams、Reports、Agent 页面公共根容器；适配 (max-width: 760px)。 */
+    .page-view {
+        box-sizing: border-box;
+        width: 100%;
+        padding: 24px 18px;
+    }
+
+    /* 整体页面与左侧导航：Teams、Reports 页面顶部标题与操作区（顶部标题栏）；适配 (max-width: 760px)。 */
+    .page-header {
+        align-items: flex-start;
+        flex-direction: column;
+    }
+}

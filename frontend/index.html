@@ -4,7 +4,18 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI Computer Use Agent</title>
-    <link rel="stylesheet" href="/static/css/style.css?v=52" />
+    <!-- Keep this order: shared shells, feature styles, then modal and page overrides. -->
+    <link rel="stylesheet" href="/static/css/base.css?v=3" />
+    <link rel="stylesheet" href="/static/css/components.css?v=1" />
+    <link rel="stylesheet" href="/static/css/layout.css?v=1" />
+    <link rel="stylesheet" href="/static/css/agent.css?v=2" />
+    <link rel="stylesheet" href="/static/css/remote-screen.css?v=1" />
+    <link rel="stylesheet" href="/static/css/conversation.css?v=7" />
+    <link rel="stylesheet" href="/static/css/execution.css?v=1" />
+    <link rel="stylesheet" href="/static/css/model-manager.css?v=1" />
+    <link rel="stylesheet" href="/static/css/dialogs.css?v=1" />
+    <link rel="stylesheet" href="/static/css/teams.css?v=3" />
+    <link rel="stylesheet" href="/static/css/reports.css?v=5" />
 </head>
 <body>
     <div class="app-shell">
@@ -21,7 +32,7 @@
                 <button class="nav-item" data-view="reports" onclick="navigateTo('reports')"><span>📊</span> Reports</button>
                 <button class="nav-item" data-view="agent" onclick="navigateTo('agent')"><span>🤖</span> Agent</button>
             </nav>
-            <p class="sidebar-footer">Computer Use Preview</p>
+            <p class="sidebar-footer">Computer Use Preview<br />Name: <strong id="currentUserName"></strong></p>
         </aside>
 
         <main class="page-host">
@@ -56,7 +67,9 @@
                             <div class="machine-target-section"><div class="section-header"><label>Target machines</label><button class="btn-small" type="button" onclick="loadWorkers()">Refresh</button></div><div id="machineTargetList" class="machine-target-list"><p class="empty-hint">No remote machines connected</p></div></div>
                             <label for="taskInput">Describe the task you want to complete:</label>
                             <textarea id="taskInput" placeholder="e.g. Search for the latest AI news on Bing and summarize the top three results" rows="4"></textarea>
-                            <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="30" min="1" max="100" /></div><div class="option-row"><label for="replayAttempts">Replay attempts:</label><input type="number" id="replayAttempts" value="3" min="1" max="10" /></div><div class="option-row"><label for="replayDelay">Replay delay (s):</label><input type="number" id="replayDelay" value="5" min="0" max="60" step="0.5" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="">Loading models...</option><option value="__custom__">Custom Model</option></select></div></div>
+                            <label for="testCaseIdInput">Test Case ID (optional)</label>
+                            <input type="text" id="testCaseIdInput" maxlength="200" placeholder="e.g. 1234567 (can be empty)" autocomplete="off" />
+                            <div class="input-options"><div class="option-row"><label for="maxIterations">Max steps:</label><input type="number" id="maxIterations" value="100" min="30" max="200" /></div><div class="option-row"><label for="replayAttempts">Replay attempts:</label><input type="number" id="replayAttempts" value="2" min="1" max="10" /></div><div class="option-row"><label for="replayDelay">Replay delay (s):</label><input type="number" id="replayDelay" value="5" min="0" max="60" step="0.5" /></div><div class="option-row"><label for="modelSelect">Model:</label><select id="modelSelect" class="model-select" onchange="setMode(this.value)"><option value="">Loading models...</option><option value="__custom__">Custom Model</option></select></div></div>
                             <button id="btnRun" class="btn-primary" onclick="startTask()">▶ Start</button><button id="btnStop" class="btn-danger" onclick="stopTask()" disabled>⏹ Stop</button>
                         </div>
                         <div class="saved-tasks-section"><div class="section-header"><h3>📋 Team test cases</h3></div><div id="savedTasksList" class="saved-tasks-list"><p class="empty-hint">No test cases</p></div></div>
@@ -96,26 +109,29 @@
     </div>
     <dialog id="reportDetail" class="modal-card report-detail" aria-labelledby="reportDetailTitle" oncancel="reportDetailGeneration++" onkeydown="if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeReportDetail(); }">
         <header class="report-detail-header"><div><p class="eyebrow">RUN LOG</p><h3 id="reportDetailTitle">Execution report</h3><p id="reportDetailMeta" class="section-subtitle"></p></div><button class="btn-small" type="button" onclick="closeReportDetail()" autofocus>Close</button></header>
-        <div aria-live="polite"><p id="reportDetailMessage" class="report-detail-message"></p><div id="reportLogContainer" class="report-log-container"></div></div>
+        <div aria-live="polite"><p id="reportDetailMessage" class="report-detail-message"></p><div id="reportLogContainer" class="report-log-container conversation-transcript"></div></div>
     </dialog>
     <div id="testCaseEditor" class="modal-backdrop" hidden>
         <form class="modal-card" onsubmit="saveTestCaseEdit(event)" aria-labelledby="testCaseEditorTitle">
             <div class="modal-header"><div><p class="eyebrow">TEST CASE</p><h3 id="testCaseEditorTitle">Edit test case</h3></div><button class="btn-small" type="button" onclick="closeTestCaseEditor()">Close</button></div>
             <label for="editTestCaseDescription">Test case instructions</label>
             <textarea id="editTestCaseDescription" rows="8" maxlength="10000" required></textarea>
+            <label for="editTestCaseId">Test Case ID (optional)</label>
+            <input type="text" id="editTestCaseId" maxlength="200" placeholder="Leave empty for no ID" autocomplete="off" />
             <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTestCaseEditor()">Cancel</button><button class="btn-primary compact" type="submit">Save changes</button></div>
         </form>
     </div>
     <div id="executionStepEditor" class="modal-backdrop" hidden>
         <form class="modal-card execution-step-editor" onsubmit="saveExecutionStepEdit(event)" role="dialog" aria-modal="true" aria-labelledby="executionStepEditorTitle">
-            <div class="modal-header"><div><p class="eyebrow">EXECUTION STEP</p><h3 id="executionStepEditorTitle">Edit execution step</h3></div><button class="btn-small" type="button" onclick="closeExecutionStepEditor()">Close</button></div>
+            <div class="modal-header"><div><p class="eyebrow">EXECUTION ACTION</p><h3 id="executionStepEditorTitle">Edit execution action</h3></div><button class="btn-small" type="button" onclick="closeExecutionStepEditor()">Close</button></div>
             <p class="step-editor-note">Changes affect future replays, not previous reports. Step order and recording IDs are preserved. Saving does not execute any actions.</p>
             <div class="step-editor-grid">
                 <div class="step-editor-field"><label for="editStepPurpose">Purpose</label><textarea id="editStepPurpose" rows="3"></textarea></div>
                 <div class="step-editor-field"><label for="editStepActionDetail">Action description</label><textarea id="editStepActionDetail" rows="3"></textarea><small>Descriptive only. If only actions change, the description is regenerated.</small></div>
                 <div class="step-editor-field step-editor-wide"><label for="editStepActions">Execution actions (JSON)</label><textarea id="editStepActions" class="step-editor-json" rows="9" spellcheck="false" required></textarea><small>Edit a single action or a batch with type and actions. Supported: click, double_click, type, keypress, scroll, drag, move, wait.</small></div>
-                <div class="step-editor-field"><label for="editStepExpected">Expected outcome</label><textarea id="editStepExpected" rows="4"></textarea><small>Used for replay verification. Clearing it may skip readiness verification for waits.</small></div>
-                <div class="step-editor-field"><label for="editStepObserved">Historical observation</label><textarea id="editStepObserved" rows="4"></textarea><small>Editable historical notes, never evidence of the current replay.</small></div>
+                <div class="step-editor-field"><label for="editStepExpected">Expected outcome</label><textarea id="editStepExpected" rows="4"></textarea><small>Used for replay verification. Initially copied from the recorded observation. Clearing it may skip readiness verification for waits.</small></div>
+                <div id="editStepOriginalExpectedField" class="step-editor-field" hidden><label for="editStepOriginalExpected">Original Expected (historical)</label><textarea id="editStepOriginalExpected" rows="4" readonly></textarea><small>Original model expectation, archived for reference; not used for replay verification.</small></div>
+                <div id="editStepObservedField" class="step-editor-field"><label for="editStepObserved">Historical observation</label><textarea id="editStepObserved" rows="4"></textarea><small>Editable historical notes, never evidence of the current replay.</small></div>
                 <div class="step-editor-field"><label for="editStepReasons">Reasons (JSON string array)</label><textarea id="editStepReasons" class="step-editor-json" rows="3" spellcheck="false" required></textarea></div>
                 <div class="step-editor-field"><label for="editStepTestDescription">Test step description</label><textarea id="editStepTestDescription" rows="3"></textarea><label for="editStepTestIndices">Test step numbers</label><input id="editStepTestIndices" placeholder="1, 2 (or leave empty)" /></div>
             </div>
@@ -148,6 +164,17 @@
             <div class="modal-actions"><button class="btn-small" type="button" onclick="closeTeamDeleteDialog()">Cancel</button><button id="confirmTeamDeleteButton" class="btn-danger compact" type="button" onclick="confirmTeamDelete()" disabled>Delete team</button></div>
         </section>
     </div>
+    <div id="identityDialog" class="modal-backdrop" hidden>
+        <section class="modal-card modal-card-small" role="dialog" aria-modal="true" aria-labelledby="identityTitle">
+            <h3 id="identityTitle">Enter your name</h3>
+            <p class="delete-dialog-copy">Your name identifies who is using a machine and who can stop your tasks. This is self-identification, not an authenticated account. Anyone entering the same name has the same stop permission.</p>
+            <form onsubmit="confirmIdentity(event)">
+                <label for="identityName">Your name</label>
+                <input id="identityName" maxlength="100" autocomplete="name" placeholder="Enter your name" required oninput="this.setCustomValidity('')" />
+                <div class="modal-actions"><button class="btn-primary compact" type="submit">Continue</button></div>
+            </form>
+        </section>
+    </div>
     <dialog id="modelManager" class="modal-card model-manager" aria-labelledby="modelManagerTitle">
         <header class="modal-header"><h3 id="modelManagerTitle">Custom Model</h3><button id="closeModelManager" class="inline-icon-button" type="button" aria-label="Close model manager" title="Close">&times;</button></header>
         <p id="modelManagerStatus" class="model-manager-status" role="status" aria-live="polite"></p>
@@ -172,6 +199,6 @@
         <section class="existing-models" aria-labelledby="existingModelsTitle"><div class="section-header"><h4 id="existingModelsTitle">Existing models</h4><button id="refreshModels" class="btn-small" type="button">Refresh</button></div><ul id="existingModelsList"></ul></section>
     </dialog>
     <script src="/static/js/model-manager.js?v=4"></script>
-    <script src="/static/js/app.js?v=62"></script>
+    <script src="/static/js/app.js?v=77"></script>
 </body>
 </html>

@@ -14,8 +14,9 @@ from backend.agent.phase_planning import build_task_context
 from backend.agent.prompt.verify import step_verify_prompt
 from backend.agent.replay import ReplayEngine
 from backend.agent.replay_progress import (
-    can_save_recording, recording_metadata, unresolved_executions,
+    can_save_recording, finalize_recovered_recording, recording_metadata, unresolved_executions,
 )
+from backend.agent.task_memory import coalesce_replay_steps
 
 
 def step(index=1, raw=None, **fields):
@@ -102,6 +103,96 @@ class RecordingMetadataTests(unittest.TestCase):
 
 
 class ReplayRecordingIntegrityTests(unittest.IsolatedAsyncioTestCase):
+    async def recovered_context(self, *, verdict="PASS", absorbed_wait=False):
+        replay = self.make_replay()
+        ctx = context()
+        self.create.side_effect = [response(), response("NO: editor still loading")]
+        steps = [
+            step(purpose="Open creation dialog"),
+            step(2, purpose="Create project", expected_outcome="Editor is ready"),
+        ]
+        if absorbed_wait:
+            steps.append(step(3, raw={"type": "wait"}, expected_outcome="Editor is ready"))
+        steps.append(step(4, purpose="UNATTEMPTED_SENTINEL"))
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()):
+            await self.run_cache(replay, ctx, steps)
+        ctx.successful_steps.append({
+            "step_index": 2, "action_type": "keypress",
+            "action_raw": {"type": "keypress", "keys": ["ESC"]},
+            "purpose": "Dismiss startup popup", "expected_outcome": "Editor is ready",
+            "source_call_id": "recovery-call",
+        })
+        ctx.live_execution_log.append({
+            "execution_status": "returned", "reported_call_result": {"success": True},
+            "actions": [{"status": "succeeded", "action_raw": {"type": "keypress", "keys": ["ESC"]}}],
+        })
+        ctx.final_verdict = verdict
+        ctx.last_verbal_output = {"text": "PASS: Editor is ready", "reasoning": []}
+        return ctx
+
+    async def test_successful_recovery_keeps_complete_actions_and_verifies_only_final_state(self):
+        ctx = await self.recovered_context(absorbed_wait=True)
+        before = deepcopy(ctx.replay_execution_log)
+        finalize_recovered_recording(ctx)
+        saved = coalesce_replay_steps(ctx.successful_steps, ctx.optimized_task)
+        self.assertEqual(len(saved), 2)
+        recovery = saved[1]
+        self.assertEqual(recovery["action_raw"]["actions"], [
+            {"type": "click", "x": 2, "y": 20},
+            {"type": "wait", "ms": 5000},
+            {"type": "keypress", "keys": ["ESC"]},
+        ])
+        self.assertEqual(len(recovery["recovery_steps"]), 3)
+        self.assertEqual(recovery["recovery_steps"][-1]["source_call_id"], "recovery-call")
+        self.assertNotIn("source_call_id", recovery)
+        self.assertNotIn("UNATTEMPTED_SENTINEL", json.dumps(saved))
+        self.assertEqual(coalesce_replay_steps(saved, ctx.optimized_task), saved)
+        self.assertEqual(ctx.replay_execution_log[-1]["verification_status"], "failed")
+        self.assertEqual(ctx.replay_execution_log[-1]["actions"], before[-1]["actions"])
+        metadata = recording_metadata(ctx.replay_execution_log, live_execution_log=ctx.live_execution_log)
+        self.assertTrue(can_save_recording(metadata))
+        self.assertEqual(metadata["reason"], "")
+        # A claimed recovery without the original action must still be rejected.
+        metadata["execution_log"][-1]["recovery_checkpoint"]["action_raw"]["actions"].pop(0)
+        self.assertFalse(can_save_recording(metadata))
+
+        replay = self.make_replay()
+        with patch("backend.agent.replay.asyncio.sleep", new=AsyncMock()):
+            result = await replay.replay_steps(saved, task_description=ctx.task)
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.execute.await_count, 4)
+        self.assertEqual(self.create.await_count, 2)
+        final_prompt = self.create.await_args_list[-1].kwargs["input"][0]["content"][0]["text"]
+        self.assertIn("Required observable outcome: Editor is ready", final_prompt)
+        self.assertTrue(can_save_recording(result["replay_recording"]))
+
+    async def test_unsuccessful_or_incomplete_recovery_does_not_change_recording(self):
+        for scenario in ("FAIL", "BLOCKED", None, "partial_replay", "failed_live", "uncertain_live"):
+            with self.subTest(scenario=scenario):
+                ctx = await self.recovered_context(verdict=scenario if scenario in {"FAIL", "BLOCKED", None} else "PASS")
+                if scenario == "partial_replay":
+                    ctx.replay_execution_log[-1]["execution_status"] = "failed"
+                    ctx.replay_execution_log[-1]["actions"][-1]["status"] = "failed"
+                elif scenario == "failed_live":
+                    ctx.live_execution_log[-1]["reported_call_result"]["success"] = False
+                elif scenario == "uncertain_live":
+                    ctx.live_execution_log[-1]["actions"][-1]["status"] = "uncertain"
+                before = deepcopy(ctx.successful_steps)
+                finalize_recovered_recording(ctx)
+                self.assertEqual(ctx.successful_steps, before)
+                metadata = recording_metadata(ctx.replay_execution_log, live_execution_log=ctx.live_execution_log)
+                self.assertFalse(can_save_recording(metadata))
+
+    async def test_recovery_without_further_actions_keeps_original_attempt(self):
+        ctx = await self.recovered_context(verdict="COMPLETE")
+        ctx.successful_steps.pop()
+        ctx.live_execution_log.clear()
+        finalize_recovered_recording(ctx)
+        self.assertEqual(ctx.successful_steps[-1]["action_raw"]["actions"], [
+            {"type": "click", "x": 2, "y": 20},
+        ])
+        self.assertTrue(can_save_recording(recording_metadata(ctx.replay_execution_log)))
+
     async def test_forced_cancellation_preserves_paid_replay_cost_before_replay_returns(self):
         replay = self.make_replay()
         tracker = CostTracker()
@@ -140,10 +231,10 @@ class ReplayRecordingIntegrityTests(unittest.IsolatedAsyncioTestCase):
         tracker = CostTracker()
         with patch("backend.agent.replay.find_matching_task", return_value={
             "task_description": "Historical cached task, NOT the current user request",
-            "steps": steps, "match_score": 1.0,
+            "steps": steps, "match_score": 1.0, "match_by": "id",
         }) as lookup:
             result = await run_cache_phase(ctx, self.notify, replay, tracker)
-        lookup.assert_called_once_with(ctx.task, ctx.team_id)
+        lookup.assert_called_once_with(ctx.task, ctx.team_id, ctx.test_case_id)
         return result, tracker
 
     def assert_ineligible(self, log):

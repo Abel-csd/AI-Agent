@@ -13,6 +13,7 @@ from typing import Callable
 
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.cost_tracker import CostTracker
+from backend.agent.replay_summary import build_replay_summary
 
 logger = logging.getLogger(__name__)
 
@@ -32,11 +33,14 @@ async def run_cache_phase(
     (False, None)        — no cache hit or partial replay failure; continue with AI.
     """
     await notify_fn("status", {"status": "checking_cache"})
-    cached_steps = await replay_engine.try_replay_cached(ctx.task, ctx.team_id)
+    cached_steps = await replay_engine.try_replay_cached(
+        ctx.task, ctx.team_id, test_case_id=ctx.test_case_id, cost_tracker=cost_tracker,
+    )
 
     if not cached_steps:
         return False, None
 
+    ctx.execution_type = "cost_saving"
     await notify_fn("status", {"status": "replaying"})
     logger.info(f"[Replay] Starting replay of {len(cached_steps)} cached steps")
     replay_result = await replay_engine.replay_steps(
@@ -48,6 +52,9 @@ async def run_cache_phase(
 
     if replay_result["ok"]:
         await cost_tracker.emit_grand_total(notify_fn)
+        await notify_fn("assistant_output", {
+            "text": build_replay_summary(cached_steps, ctx.replay_execution_log),
+        })
         await notify_fn("complete", {
             "success": True,
             "message": "Cached operation steps replayed successfully",

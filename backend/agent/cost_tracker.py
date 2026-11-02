@@ -8,7 +8,7 @@ changes only need to be made in one place, and provides a single
 
 import logging
 from copy import deepcopy
-from typing import Callable, Awaitable
+from typing import Callable
 
 logger = logging.getLogger(__name__)
 

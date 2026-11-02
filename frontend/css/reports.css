@@ -1,0 +1,320 @@
+/* Report summaries, team filters and log details. */
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：Reports 页报告表格的外框。 */
+.reports-card {
+    max-width: 1180px;
+    margin: auto;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（顶部标题栏）；点击打开日志详情的整行报告按钮。 */
+.report-table-header,
+.report-open {
+    display: grid;
+    grid-template-columns: minmax(190px, 2.2fr) minmax(110px, 1fr) 80px 55px 80px 75px 125px;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 18px;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（顶部标题栏）。 */
+.report-table-header {
+    padding-right: 92px;
+    background: var(--bg-tertiary);
+    color: var(--text-muted);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：表头 TEAM 多选筛选下拉控件。 */
+.report-team-filter {
+    position: relative;
+    min-width: 0;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：表头 TEAM 多选筛选下拉控件（可点击的折叠标题）。 */
+.report-team-filter summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    list-style: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：表头 TEAM 多选筛选下拉控件（折叠标题的浏览器默认标记、可点击的折叠标题）。 */
+.report-team-filter summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：表头 TEAM 多选筛选下拉控件（装饰箭头、状态标签或拖拽条伪元素、可点击的折叠标题）。 */
+.report-team-filter summary::after {
+    content: "";
+    order: 1;
+    width: 5px;
+    height: 5px;
+    margin-top: -3px;
+    border-right: 1px solid currentColor;
+    border-bottom: 1px solid currentColor;
+    transform: rotate(45deg);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：表头 TEAM 多选筛选下拉控件（可点击的折叠标题、行内文字）。 */
+.report-team-filter summary span {
+    order: 2;
+    color: var(--text-secondary);
+    font-weight: 400;
+    text-transform: none;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：TEAM 筛选菜单中的团队勾选列表。 */
+.report-team-options {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    z-index: 5;
+    width: 240px;
+    max-width: calc(100vw - 64px);
+    max-height: 300px;
+    overflow-y: auto;
+    padding: 8px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：TEAM 筛选菜单中的团队勾选列表（字段标签）。 */
+.report-team-options label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px;
+    color: var(--text-primary);
+    font-size: 0.8rem;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：TEAM 筛选菜单中的团队勾选列表（输入框）。 */
+.report-team-options input {
+    flex-shrink: 0;
+    accent-color: var(--accent-blue);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：单条历史报告行的外框。 */
+.report-row {
+    position: relative;
+    border-top: 1px solid var(--border-color);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击打开日志详情的整行报告按钮。 */
+.report-open {
+    width: 100%;
+    padding-right: 92px;
+    border: 0;
+    color: var(--text-secondary);
+    background: transparent;
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击打开日志详情的整行报告按钮（鼠标悬停）；点击打开日志详情的整行报告按钮（键盘焦点）。 */
+.report-open:hover,
+.report-open:focus-visible {
+    background: rgba(79, 143, 247, 0.1);
+    outline: none;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击打开日志详情的整行报告按钮（强调文字或金额）。 */
+.report-case {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    min-width: 0;
+}
+
+.report-test-case-id {
+    margin-right: 6px;
+    color: var(--text-secondary);
+}
+
+.report-execution-badge {
+    padding: 3px 7px;
+    border-radius: 999px;
+    color: var(--text-secondary);
+    background: var(--bg-tertiary);
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
+.report-open strong {
+    max-width: 100%;
+    overflow: hidden;
+    color: var(--text-primary);
+    font-weight: 500;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The delete action is positioned over the row; report text reserves right padding. */
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告行右侧独立的 Delete 删除按钮。 */
+.report-delete {
+    position: absolute;
+    top: 50%;
+    right: 14px;
+    z-index: 1;
+    transform: translateY(-50%);
+    color: var(--accent-red);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告行中的任务结果徽标。 */
+.status-badge {
+    width: fit-content;
+    padding: 3px 7px;
+    border-radius: 999px;
+    font-size: 0.7rem;
+    font-weight: 700;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告行中的任务结果徽标（任务成功）。 */
+.status-badge.success {
+    color: var(--accent-green);
+    background: rgba(52, 211, 153, 0.14);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告行中的任务结果徽标（任务失败）。 */
+.status-badge.failed {
+    color: var(--accent-red);
+    background: rgba(248, 113, 113, 0.14);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击报告后打开的执行日志详情弹窗。 */
+.report-detail {
+    width: min(1100px, calc(100% - 32px));
+    max-height: calc(100dvh - 32px);
+    margin: auto;
+    padding: 20px;
+    color: var(--text-primary);
+    overflow-y: auto;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击报告后打开的执行日志详情弹窗（弹窗关闭时隐藏）。 */
+.report-detail:not([open]) {
+    display: none;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击报告后打开的执行日志详情弹窗（弹窗背后遮罩）。 */
+.report-detail::backdrop {
+    background: rgba(0, 0, 0, 0.65);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：页面或面板标题下方说明文字。 */
+.report-detail .section-subtitle {
+    overflow-wrap: anywhere;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情顶部任务标题、说明与 Close 按钮（顶部标题栏）。 */
+.report-detail-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 18px;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 14px;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情顶部任务标题、说明与 Close 按钮（顶部标题栏、标题文字）。 */
+.report-detail-header h3 {
+    font-size: 1rem;
+    overflow-wrap: anywhere;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情中的任务完成或错误消息。 */
+.report-detail-message {
+    color: var(--text-secondary);
+    font-size: 0.85rem;
+    margin: 14px 0;
+    overflow-wrap: anywhere;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情弹窗中的可滚动原始日志区。 */
+.report-log-container {
+    max-height: 60dvh;
+    overflow: auto;
+    padding: 12px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    font-family: inherit;
+    font-size: 0.86rem;
+    line-height: 1.65;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情中的单行历史日志。 */
+.report-log-entry {
+    display: flex;
+    gap: 12px;
+    padding: 4px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    white-space: pre-wrap;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情中的单行历史日志（时间文字）。 */
+.report-log-entry time {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：日志详情中的单行历史日志（行内文字）。 */
+.report-log-entry > div {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：(max-width: 1300px) 响应式布局适配。 */
+@media (max-width: 1300px) {
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（顶部标题栏）；点击打开日志详情的整行报告按钮；适配 (max-width: 1300px)。 */
+    .report-table-header,
+    .report-open {
+        grid-template-columns: minmax(170px, 2fr) minmax(100px, 1fr) 75px 50px 70px 65px;
+    }
+
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（末尾项、顶部标题栏、行内文字）；点击打开日志详情的整行报告按钮（时间文字）；适配 (max-width: 1300px)。 */
+    .report-table-header > span:last-child,
+    .report-open time {
+        display: none;
+    }
+}
+
+/* Reports 页面：历史记录、Team 筛选与日志详情弹窗：(max-width: 760px) 响应式布局适配。 */
+@media (max-width: 760px) {
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（顶部标题栏）；适配 (max-width: 760px)。 */
+    .report-table-header {
+        display: block;
+        padding: 13px 18px;
+    }
+
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：报告表头：Test case、Team、Status、Steps、Cost 等（顶部标题栏、行内文字）；适配 (max-width: 760px)。 */
+    .report-table-header > span {
+        display: none;
+    }
+
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击打开日志详情的整行报告按钮；适配 (max-width: 760px)。 */
+    .report-open {
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+    }
+
+    /* Reports 页面：历史记录、Team 筛选与日志详情弹窗：点击报告后打开的执行日志详情弹窗；适配 (max-width: 760px)。 */
+    .report-detail {
+        padding: 15px;
+    }
+}

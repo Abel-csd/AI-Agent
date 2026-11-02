@@ -1,0 +1,716 @@
+/* Conversation layout, activity cards and replay-saving prompts. */
+
+/* Zero minimum sizes let nested panels shrink so their own scrollbars work. */
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 与右侧预览/用量/步骤的布局。 */
+.conversation-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(210px, 26%, 280px);
+    flex: 1;
+    min-height: 0;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 日志滚动容器。 */
+.conversation-layout > .log-container {
+    min-width: 0;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志右侧的远端预览、Usage 与执行步骤容器。 */
+.conversation-side-panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    gap: 12px;
+    padding: 16px 16px 16px 0;
+}
+
+/* Scrollable activity log and its draggable height handle. */
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 标题与日志的整体区域。 */
+.log-section {
+    height: 280px;
+    min-height: 190px;
+    max-height: 65vh;
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    flex-direction: column;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：展开画面与 AI Conversation 之间的高度拖拽条。 */
+.log-resize-handle {
+    height: 10px;
+    cursor: row-resize;
+    background: var(--bg-secondary);
+    border-top: 1px solid var(--border-color);
+    border-bottom: 1px solid var(--border-color);
+    position: relative;
+    user-select: none;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：展开画面与 AI Conversation 之间的高度拖拽条（装饰箭头、状态标签或拖拽条伪元素）。 */
+.log-resize-handle::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 36px;
+    height: 3px;
+    border-radius: 999px;
+    background: var(--text-muted);
+    opacity: 0.8;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：展开画面与 AI Conversation 之间的高度拖拽条（鼠标悬停、装饰箭头、状态标签或拖拽条伪元素）；展开画面与 AI Conversation 之间的高度拖拽条（拖拽中、装饰箭头、状态标签或拖拽条伪元素）。 */
+.log-resize-handle:hover::after,
+.log-resize-handle.is-dragging::after {
+    background: var(--accent-blue);
+    opacity: 1;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：列表或面板的标题栏（顶部标题栏）。 */
+.log-section .section-header {
+    padding: 10px 20px;
+    margin-bottom: 0;
+    background: var(--bg-secondary);
+    border-bottom: 1px solid var(--border-color);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 标题下方的说明文字。 */
+.conversation-subtitle {
+    margin-top: 2px;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 日志滚动容器。 */
+.log-container {
+    flex: 1;
+    overflow-y: auto;
+    padding: 18px 24px 28px;
+    font-family: inherit;
+    font-size: 0.86rem;
+    line-height: 1.65;
+    scroll-behavior: auto;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：对话尚未开始或被清空时的居中提示。 */
+.conversation-empty {
+    min-height: 100%;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 8px;
+    color: var(--text-muted);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：对话尚未开始或被清空时的居中提示（行内文字）。 */
+.conversation-empty span {
+    color: var(--accent-purple);
+    font-size: 1.5rem;
+}
+
+/* Idle feedback is independent of streamed reasoning entries. */
+/* Agent 页面：AI Conversation 日志与右侧面板布局：任务等待响应时的 Thinking 提示胶囊。 */
+.conversation-idle-thinking {
+    width: fit-content;
+    max-width: 820px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 2px auto 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    background: rgba(167, 139, 250, .07);
+    font-size: .76rem;
+    animation: thinking-indicator-enter 180ms ease-out;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Thinking 提示左侧闪烁图标。 */
+.thinking-spark {
+    color: var(--accent-purple);
+    animation: thinking-spark-pulse 1.2s ease-in-out infinite;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Thinking 提示右侧的三点动画容器。 */
+.thinking-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Thinking 提示右侧的三点动画容器。 */
+.thinking-dots i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: var(--text-secondary);
+    animation: thinking-dot-bounce 1.2s ease-in-out infinite;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Thinking 提示右侧的三点动画容器（第 2 个子元素）。 */
+.thinking-dots i:nth-child(2) {
+    animation-delay: 150ms;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Thinking 提示右侧的三点动画容器（第 3 个子元素）。 */
+.thinking-dots i:nth-child(3) {
+    animation-delay: 300ms;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：thinking-indicator-enter 动画定义。 */
+@keyframes thinking-indicator-enter {
+    from {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：thinking-spark-pulse 动画定义。 */
+@keyframes thinking-spark-pulse {
+    0%,
+    100% {
+        opacity: .45;
+        transform: scale(.9);
+    }
+
+    50% {
+        opacity: 1;
+        transform: scale(1.08);
+    }
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：thinking-dot-bounce 动画定义。 */
+@keyframes thinking-dot-bounce {
+    0%,
+    60%,
+    100% {
+        opacity: .35;
+        transform: translateY(0);
+    }
+
+    30% {
+        opacity: 1;
+        transform: translateY(-3px);
+    }
+}
+
+.conversation-transcript {
+    --step-rail-width: 132px;
+    --step-rail-gap: 16px;
+    --step-section-width: 968px;
+}
+
+.conversation-transcript:not(.conversation-step-body) > .activity-group,
+.conversation-transcript:not(.conversation-step-body) > .ai-image-log,
+.conversation-transcript:not(.conversation-step-body) > .cost-saving-card {
+    width: calc(100% - var(--step-rail-width) - var(--step-rail-gap));
+    margin-left: max(calc(var(--step-rail-width) + var(--step-rail-gap)), calc((100% - var(--step-section-width)) / 2 + var(--step-rail-width) + var(--step-rail-gap)));
+    margin-right: auto;
+}
+
+.conversation-step-section {
+    display: grid;
+    grid-template-columns: var(--step-rail-width) minmax(0, 820px);
+    gap: var(--step-rail-gap);
+    max-width: var(--step-section-width);
+    margin: 0 auto 16px;
+    align-items: start;
+}
+
+.conversation-step-section:has(> .conversation-step-body:empty) {
+    display: none;
+}
+
+.conversation-step-label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 12px;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+
+.conversation-step-label strong {
+    color: var(--accent-purple);
+    font-size: 0.86rem;
+}
+
+.conversation-step-label small {
+    color: var(--text-muted);
+    font-size: 0.7rem;
+}
+
+.conversation-step-body {
+    min-width: 0;
+}
+
+@media (max-width: 640px) {
+    .conversation-transcript {
+        --step-rail-width: 80px;
+        --step-rail-gap: 10px;
+    }
+}
+
+/* AI output and reasoning share the same grouped activity cards. */
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组。 */
+.activity-group,
+.conversation-transcript > .ai-image-log {
+    max-width: 820px;
+    margin: 0 auto 12px;
+}
+
+.activity-group {
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.018);
+    overflow: hidden;
+    animation: activity-card-enter 180ms ease-out;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组。 */
+#logContainer .activity-group,
+#logContainer .activity-group * {
+    font-weight: 400;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：activity-card-enter 动画定义。 */
+@keyframes activity-card-enter {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（可点击的折叠标题）。 */
+.activity-group summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 14px;
+    padding: 9px 12px;
+    cursor: pointer;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    list-style: none;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（折叠标题的浏览器默认标记、可点击的折叠标题）。 */
+.activity-group summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（装饰箭头、状态标签或拖拽条伪元素、可点击的折叠标题）。 */
+.activity-group summary::before {
+    content: "›";
+    color: var(--text-muted);
+    transition: transform 0.2s ease;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（折叠区展开、装饰箭头、状态标签或拖拽条伪元素、可点击的折叠标题）。 */
+.activity-group[open] summary::before {
+    transform: rotate(90deg);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（可点击的折叠标题、行内文字）。 */
+.activity-group summary span {
+    margin-right: auto;
+    font-weight: 400;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组（可点击的折叠标题、小号说明文字）。 */
+.activity-group summary small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：折叠日志组内部的日志行容器。 */
+.activity-entries {
+    padding: 0 12px 10px 34px;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：单行活动日志：圆点、内容和时间。 */
+.activity-entry {
+    display: grid;
+    grid-template-columns: 7px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 9px;
+    padding: 3px 0;
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：单行活动日志：圆点、内容和时间（第 2 个子元素）。 */
+.activity-entry > span:nth-child(2) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI 响应或推理日志（第 2 个子元素）。 */
+.activity-entry.activity-ai > span:nth-child(2) {
+    color: var(--text-secondary);
+    font-weight: 400;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：单行活动日志：圆点、内容和时间（第 2 个子元素）。 */
+.activity-group-status .activity-entry > span:nth-child(2) {
+    color: var(--text-secondary);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：单行活动日志：圆点、内容和时间（第 2 个子元素）。 */
+.activity-group-action .activity-entry > span:nth-child(2) {
+    color: var(--text-secondary);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI 响应日志的正文。 */
+.activity-entry.activity-ai-content {
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+/* Complete AI messages share Markdown layout in live conversations and reports. */
+.activity-entry > span.activity-markdown {
+    min-width: 0;
+    white-space: normal;
+}
+
+.activity-markdown p,
+.activity-markdown ul,
+.activity-markdown ol,
+.activity-markdown pre {
+    margin: 0 0 12px;
+}
+
+.activity-markdown > :last-child {
+    margin-bottom: 0;
+}
+
+.activity-markdown h1,
+.activity-markdown h2,
+.activity-markdown h3,
+.activity-markdown h4,
+.activity-markdown h5,
+.activity-markdown h6 {
+    margin: 12px 0 8px;
+    font-size: 1.12em;
+    color: var(--text-primary);
+}
+
+.activity-markdown strong,
+.activity-markdown th,
+#logContainer .activity-markdown strong,
+#logContainer .activity-markdown th,
+#logContainer .activity-markdown h1,
+#logContainer .activity-markdown h2,
+#logContainer .activity-markdown h3,
+#logContainer .activity-markdown h4,
+#logContainer .activity-markdown h5,
+#logContainer .activity-markdown h6 {
+    font-weight: 600;
+}
+
+.activity-markdown code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    font-family: monospace;
+}
+
+.activity-markdown pre {
+    padding: 10px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    overflow-x: auto;
+    white-space: pre;
+}
+
+.activity-markdown pre code {
+    padding: 0;
+    background: none;
+}
+
+.markdown-table-scroll {
+    max-width: 100%;
+    margin: 12px 0;
+    overflow-x: auto;
+}
+
+.activity-markdown table {
+    width: 100%;
+    min-width: 520px;
+    border-collapse: collapse;
+    table-layout: auto;
+    font-size: 0.86em;
+    line-height: 1.55;
+}
+
+.activity-markdown th,
+.activity-markdown td {
+    padding: 9px 10px;
+    border: 1px solid var(--border-color);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+
+.activity-markdown th {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow-wrap: normal;
+}
+
+.activity-markdown tbody tr:nth-child(even) {
+    background: rgba(255, 255, 255, 0.025);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：单行活动日志：圆点、内容和时间（时间文字）。 */
+.activity-entry time {
+    color: var(--text-muted);
+    opacity: 0.65;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志行左侧状态圆点。 */
+.activity-dot {
+    width: 6px;
+    height: 6px;
+    margin-top: 6px;
+    border-radius: 50%;
+    background: var(--text-muted);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：AI Response 分类日志组。 */
+.activity-group-ai {
+    border-left: 3px solid var(--accent-purple);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Actions 动作分类日志组。 */
+.activity-group-action {
+    border-left: 3px solid var(--accent-blue);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Status 状态分类日志组。 */
+.activity-group-status {
+    border-left: 3px solid var(--accent-yellow);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Alerts 警告分类日志组。 */
+.activity-group-alert {
+    border-left: 3px solid var(--accent-red);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志行左侧状态圆点。 */
+.activity-success .activity-dot {
+    background: var(--accent-green);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志行左侧状态圆点。 */
+.activity-error .activity-dot {
+    background: var(--accent-red);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志行左侧状态圆点。 */
+.activity-warning .activity-dot {
+    background: var(--accent-yellow);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：日志行左侧状态圆点。 */
+.activity-ai .activity-dot {
+    background: var(--accent-purple);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：右侧 Execution Steps 执行步骤面板。 */
+.conversation-side-panel .steps-panel {
+    flex: 1;
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：(max-width: 900px) 响应式布局适配。 */
+@media (max-width: 900px) {
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：展开画面与 AI Conversation 之间的高度拖拽条；适配 (max-width: 900px)。 */
+    .log-resize-handle {
+        height: 12px;
+    }
+}
+
+/* Replay-saving prompts appear inside the conversation, not in a modal. */
+/* Agent 页面：AI Conversation 日志与右侧面板布局：任务完成后对话中的 Cost Saving 回放保存提示卡。 */
+.cost-saving-card {
+    max-width: 820px;
+    margin: 4px auto 16px;
+    display: flex;
+    align-items: flex-start;
+    gap: 13px;
+    padding: 15px;
+    border: 1px solid rgba(74, 222, 128, 0.25);
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(74, 222, 128, 0.08), rgba(79, 143, 247, 0.06));
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Cost Saving 卡片左侧图标。 */
+.cost-saving-icon {
+    flex: 0 0 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    border-radius: 10px;
+    color: white;
+    background: linear-gradient(135deg, var(--accent-green), var(--accent-blue));
+    font-size: 1rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Cost Saving 卡片正文与操作区。 */
+.cost-saving-content {
+    min-width: 0;
+    flex: 1;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Cost Saving 卡片顶部分类文字。 */
+.cost-saving-eyebrow {
+    margin-bottom: 3px;
+    color: var(--accent-green);
+    font-size: 0.67rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Cost Saving 卡片正文与操作区（标题文字）。 */
+.cost-saving-content h4 {
+    margin: 0 0 5px;
+    color: var(--text-primary);
+    font-size: 0.9rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：待保存任务与执行步骤的摘要（说明正文）。 */
+.cost-saving-content > p:not(.cost-saving-eyebrow):not(.cost-saving-meta) {
+    color: var(--text-secondary);
+    font-size: 0.79rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：待保存任务与执行步骤的摘要。 */
+.cost-saving-meta {
+    margin-top: 9px;
+    padding: 8px 10px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--text-secondary);
+    background: rgba(0, 0, 0, 0.16);
+    border-radius: 8px;
+    font-size: 0.74rem;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：Cost Saving 卡片底部保存/丢弃按钮区。 */
+.cost-saving-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：回放保存或丢弃结果文字。 */
+.cost-saving-result {
+    color: var(--accent-green);
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：回放正在保存时的状态文字与转圈图标。 */
+.cost-saving-pending {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent-blue);
+    font-size: .76rem;
+    font-weight: 600;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：回放保存中的转圈加载图标。 */
+.inline-spinner {
+    width: 13px;
+    height: 13px;
+    border: 2px solid rgba(79, 143, 247, .25);
+    border-top-color: var(--accent-blue);
+    border-radius: 50%;
+    animation: inline-spin .7s linear infinite;
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：inline-spin 动画定义。 */
+@keyframes inline-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：任务完成后对话中的 Cost Saving 回放保存提示卡（已丢弃保存）。 */
+.cost-saving-card.is-discarded {
+    opacity: 0.72;
+    border-color: var(--border-color);
+    background: rgba(255, 255, 255, 0.018);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：回放保存或丢弃结果文字（已丢弃保存）。 */
+.cost-saving-card.is-discarded .cost-saving-result {
+    color: var(--text-muted);
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：(max-width: 760px) 响应式布局适配。 */
+@media (max-width: 760px) {
+    /* Zero minimum sizes let nested panels shrink so their own scrollbars work. */
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 与右侧预览/用量/步骤的布局；适配 (max-width: 760px)。 */
+    .conversation-layout {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
+    }
+
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：日志右侧的远端预览、Usage 与执行步骤容器；适配 (max-width: 760px)。 */
+    .conversation-side-panel {
+        grid-row: 1;
+        width: min(300px, calc(100% - 32px));
+        max-height: 520px;
+        margin: 14px auto 0;
+        padding: 0;
+    }
+
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：右侧 Execution Steps 执行步骤面板；适配 (max-width: 760px)。 */
+    .conversation-side-panel .steps-panel {
+        min-height: 180px;
+        max-height: 260px;
+    }
+
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：AI Conversation 日志滚动容器；适配 (max-width: 760px)。 */
+    .conversation-layout > .log-container {
+        grid-row: 2;
+    }
+}
+
+/* Agent 页面：AI Conversation 日志与右侧面板布局：系统启用减少动画时的适配。 */
+@media (prefers-reduced-motion: reduce) {
+    /* Include usage cards and spinners that reuse the conversation animations. */
+    /* Agent 页面：AI Conversation 日志与右侧面板布局：按 AI Response、Usage、Actions、Status、Alerts 分类的折叠日志组；Response usage、Cost 或 Total cost 明细卡片；任务等待响应时的 Thinking 提示胶囊；Thinking 提示左侧闪烁图标；Thinking 提示右侧的三点动画容器；回放保存中的转圈加载图标；适配 (prefers-reduced-motion: reduce)。 */
+    .activity-group,
+    .usage-card,
+    .conversation-idle-thinking,
+    .thinking-spark,
+    .thinking-dots i,
+    .inline-spinner {
+        animation-duration: 1ms !important;
+        animation-iteration-count: 1 !important;
+    }
+}

@@ -9,7 +9,8 @@ import base64
 import binascii
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import ValidationError
 
 from backend.agent.model_store import ModelCreate, add_model, delete_model, list_models, update_model
@@ -23,7 +24,7 @@ from backend.agent.task_memory import (
     update_test_case,
     clear_all_tasks,
 )
-from backend.agent.report_store import delete_report, get_report, list_reports
+from backend.agent.report_store import delete_report, get_report, get_report_image, list_reports
 from backend.agent.screenshot import capture_jpeg_sync
 from backend.agent.remote_desktop import worker_registry
 from backend.agent.team_store import create_team, delete_team, list_teams, team_exists, update_team
@@ -173,7 +174,7 @@ async def edit_team_test_case(team_id: str, task_id: str, payload: TestCaseUpdat
     if not team_exists(team_id):
         raise HTTPException(status_code=404, detail="Team not found")
     try:
-        task = update_test_case(task_id, team_id, payload.task_description)
+        task = update_test_case(task_id, team_id, payload.task_description, payload.test_case_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if task is None:
@@ -212,22 +213,31 @@ async def remove_team_test_case(team_id: str, task_id: str):
 @router.get("/api/reports")
 async def get_reports():
     """Return execution reports newest first."""
-    return {"reports": list_reports()}
+    return {"reports": await run_in_threadpool(list_reports)}
 
 
 @router.get("/api/reports/{report_id}")
 async def get_execution_report(report_id: str):
     """Return one execution report."""
-    report = get_report(report_id)
+    report = await run_in_threadpool(get_report, report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
     return {"report": report}
 
 
+@router.get("/api/reports/{report_id}/images/{image_id}")
+async def get_execution_report_image(report_id: str, image_id: str):
+    image = await run_in_threadpool(get_report_image, report_id, image_id)
+    if image is None:
+        raise HTTPException(status_code=404, detail="Report image not found")
+    path, media_type = image
+    return FileResponse(path, media_type=media_type, headers={"Cache-Control": "private, max-age=86400, immutable"})
+
+
 @router.delete("/api/reports/{report_id}")
 async def remove_execution_report(report_id: str):
     """Delete one execution report."""
-    if not delete_report(report_id):
+    if not await run_in_threadpool(delete_report, report_id):
         raise HTTPException(status_code=404, detail="Report not found")
     return {"success": True}
 
@@ -248,7 +258,10 @@ async def remove_all_tasks():
 
 @router.get("/stream")
 async def screen_stream(request: Request):
-    """MJPEG real-time screen stream — displayed in the frontend live view."""
+    """Legacy controller-local MJPEG stream, retained for existing clients.
+
+    The current UI uses worker WebRTC or the worker frame endpoint instead.
+    """
 
     async def generate():
         loop = asyncio.get_event_loop()

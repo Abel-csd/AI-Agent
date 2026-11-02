@@ -92,6 +92,8 @@ class ExecutionStepEditingTests(ExecutionStepEditingFixture, unittest.TestCase):
         self.assertEqual(edited["action_detail_source"], "generated")
 
     def test_custom_detail_persists_through_later_semantic_edit_and_save(self):
+        task_memory.promote_observation_expectations(self.record["steps"])
+        task_memory._save_memory([self.record])
         result = self.edit(action_detail="")
         self.record = result["task"]
         result = self.edit(expected_outcome="New criterion", observed_outcome="New history")
@@ -206,6 +208,43 @@ class ExecutionStepEditingAPITests(ExecutionStepEditingFixture, unittest.TestCas
                 ExecutionStepUpdateRequest(**self.payload(action_raw={"type": "wait", "ms": value}))
             response = self.client.patch(self.url, content=json.dumps(self.payload(action_raw={"type": "wait", "ms": value})), headers={"content-type": "application/json"})
             self.assertEqual(response.status_code, 422, response.text)
+
+    def test_api_legacy_null_action_fields_preserve_noop_and_allow_semantic_edit(self):
+        for action_type in ("click", "double_click"):
+            for batched in (False, True):
+                with self.subTest(action_type=action_type, batched=batched):
+                    action = {"type": action_type, "x": 1379, "y": 776, "keys": None}
+                    raw = {"type": "batch", "actions": [action]} if batched else action
+                    self.record["steps"][0]["action_raw"] = raw
+                    task_memory._save_memory([self.record])
+                    before = self.memory_file.read_bytes()
+                    response = self.client.patch(self.url, json=self.payload())
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(self.memory_file.read_bytes(), before)
+                    response = self.client.patch(self.url, json=self.payload(purpose="Edited purpose"))
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.record = response.json()["task"]
+                    self.assertEqual(self.record["steps"][0]["action_raw"], raw)
+                    self.assertEqual(self.record["steps"][0]["purpose"], "Edited purpose")
+                    self.assertEqual(task_memory._load_memory()[0], self.record)
+
+    def test_api_normalizes_only_known_inapplicable_null_action_fields(self):
+        response = self.client.patch(self.url, json=self.payload(
+            action_raw={"type": "click", "x": 30, "y": 40, "keys": None, "text": None}))
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["task"]["steps"][0]["action_raw"],
+                         {"type": "click", "x": 30, "y": 40})
+        self.record = response.json()["task"]
+        before = self.memory_file.read_bytes()
+        for action in (
+            {"type": "click", "x": 1, "y": 2, "keys": ["CTRL"]},
+            {"type": "click", "x": 1, "y": 2, "unknown": None},
+            {"type": "click", "x": None, "y": 2},
+            {"type": "keypress", "keys": None},
+        ):
+            with self.subTest(action=action):
+                self.assertEqual(self.client.patch(self.url, json=self.payload(action_raw=action)).status_code, 422)
+        self.assertEqual(self.memory_file.read_bytes(), before)
 
     def test_api_supported_actions_and_legacy_wait_normalization(self):
         actions = [

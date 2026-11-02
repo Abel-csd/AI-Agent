@@ -8,6 +8,7 @@ import json
 import os
 import hashlib
 import threading
+import tempfile
 from copy import deepcopy
 from datetime import datetime
 from types import SimpleNamespace
@@ -16,13 +17,14 @@ from difflib import SequenceMatcher
 from functools import wraps
 
 from backend.agent.action_serializer import describe_action
+from backend.agent.case_expectations import promote_observation_expectations
 from backend.models.schemas import ExecutionStepUpdateRequest, validate_execution_action
 
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "data")
 MEMORY_FILE = os.path.join(DATA_DIR, "task_memory.json")
 
-# Similarity threshold: treat user input as the same request when similarity to a stored task exceeds this value
+# Similarity only nominates a candidate; replay requires AI confirmation or an exact case ID.
 SIMILARITY_THRESHOLD = 0.85
 _MEMORY_LOCK = threading.RLock()
 
@@ -64,6 +66,44 @@ def _save_memory(memory: list[dict]):
         json.dump(memory, f, ensure_ascii=False, indent=2)
 
 
+@_locked
+def migrate_observation_expectations(backup_path: str) -> dict[str, int]:
+    """Back up and atomically migrate existing cases without rewriting recording identity."""
+    with open(MEMORY_FILE, "rb") as file:
+        before = file.read()
+    memory = json.loads(before)
+    if not isinstance(memory, list):
+        raise ValueError("Task memory must be a list")
+    updated_cases = updated_steps = 0
+    for record in memory:
+        changed = promote_observation_expectations(record.get("steps", []))
+        updated_cases += bool(changed)
+        updated_steps += changed
+    stats = {"updated_cases": updated_cases, "updated_steps": updated_steps}
+    if not updated_steps:
+        return stats
+    with open(backup_path, "xb") as backup:
+        backup.write(before)
+        backup.flush()
+        os.fsync(backup.fileno())
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(MEMORY_FILE), delete=False) as file:
+            temporary_path = file.name
+            json.dump(memory, file, ensure_ascii=False, indent=2)
+            file.flush()
+            os.fsync(file.fileno())
+        with open(MEMORY_FILE, "rb") as file:
+            if file.read() != before:
+                raise ValueError("Task memory changed during migration; retry with a new backup path")
+        os.replace(temporary_path, MEMORY_FILE)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            os.unlink(temporary_path)
+    return stats
+
+
 def _compute_similarity(text_a: str, text_b: str) -> float:
     """Compute similarity between two text strings (0~1)"""
     return SequenceMatcher(None, text_a.lower().strip(), text_b.lower().strip()).ratio()
@@ -81,6 +121,15 @@ def _raw_actions(action_raw: dict) -> list[dict]:
         return []
     actions = action_raw.get("actions", []) if action_raw.get("type") == "batch" else [action_raw]
     return [action for action in actions if action.get("type") != "screenshot"]
+
+
+def count_execution_steps(steps: list[dict]) -> int:
+    """Count replayable execution checkpoints without discarding stored evidence."""
+    return sum(
+        1 for step in steps
+        if step.get("action_type") not in {"verify", "screenshot"}
+        and _raw_actions(step.get("action_raw", {}))
+    )
 
 
 def _optimized_steps(optimized_task: str) -> dict[int, str]:
@@ -126,6 +175,8 @@ def coalesce_replay_steps(steps: list[dict], optimized_task: str = "") -> list[d
             "test_step_indices": test_indices,
             "reason": list(reasons),
         }
+        if isinstance(step.get("original_step_indices"), list):
+            normalized["original_step_indices"] = [index for index in step["original_step_indices"] if type(index) is int and index > 0]
         if step.get("action_detail_source") == "user":
             normalized["action_detail"] = step.get("action_detail", "")
         # Preserve per-call evidence through candidate/save/cache normalization.
@@ -135,9 +186,12 @@ def coalesce_replay_steps(steps: list[dict], optimized_task: str = "") -> list[d
             "observation_source", "source_call_id", "source_response_id",
             "observation_response_id", "test_step_description",
             "expected_outcome_source", "action_detail_source", "manual_edit_at",
+            "original_expected_outcome", "original_expected_outcome_source", "expected_outcome_basis",
         ):
             if isinstance(step.get(key), str):
                 normalized[key] = step[key]
+        if isinstance(step.get("recovery_steps"), list):
+            normalized["recovery_steps"] = deepcopy(step["recovery_steps"])
         replay_steps.append(normalized)
     return replay_steps
 
@@ -145,11 +199,12 @@ def coalesce_replay_steps(steps: list[dict], optimized_task: str = "") -> list[d
 # ────────────────────────────── Public Interface ──────────────────────────────
 
 @_locked
-def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dict]:
+def find_matching_task(user_input: str, team_id: str = "shared", test_case_id: str = "") -> Optional[dict]:
     """
     Search the memory store for a task matching the user input.
     Compares against `task_description` (raw original input) and `optimized_task`
-    and uses the highest similarity score.
+    and uses the highest similarity score. A same-team case ID takes precedence;
+    similarity candidates still require AI confirmation before replay.
 
     Returns
     -------
@@ -157,6 +212,21 @@ def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dic
         The matching task record (containing a steps field), or None if not found.
     """
     memory = _load_memory()
+    test_case_id = test_case_id.strip()
+    if test_case_id:
+        identified = next(
+            (record for record in memory
+             if record.get("team_id", "shared") == team_id
+             and record.get("test_case_id") == test_case_id),
+            None,
+        )
+        if identified is not None:
+            identified["match_by"] = "id"
+            identified["match_score"] = 1.0
+            identified["steps"] = coalesce_replay_steps(
+                identified.get("steps", []), identified.get("optimized_task", ""),
+            )
+            return identified
     best_match = None
     best_score = 0.0
 
@@ -173,6 +243,7 @@ def find_matching_task(user_input: str, team_id: str = "shared") -> Optional[dic
             best_match = record
 
     if best_match and best_score >= SIMILARITY_THRESHOLD:
+        best_match["match_by"] = "similarity"
         best_match["match_score"] = best_score
         best_match["steps"] = coalesce_replay_steps(
             best_match.get("steps", []),
@@ -189,29 +260,43 @@ def save_replay_task(
     optimized_task: str,
     steps: list[dict],
     team_id: str,
+    test_case_id: str = "",
 ) -> dict:
-    """Save replayable steps, updating an exact manual case when it exists."""
+    """Save replayable steps using recorded observations as future replay criteria."""
     cleaned_description = task_description.strip()
+    test_case_id = test_case_id.strip()
     replayable_steps = coalesce_replay_steps(steps, optimized_task)
     if not cleaned_description:
         raise ValueError("Test case description cannot be empty")
     if not replayable_steps:
         raise ValueError("This run has no replayable steps")
+    promote_observation_expectations(replayable_steps)
 
     with _MEMORY_LOCK:
         memory = _load_memory()
         record = next(
-            (
-                item for item in memory
-                if item.get("team_id", "shared") == team_id
-                and item.get("task_description", "").casefold() == cleaned_description.casefold()
-            ),
+            (item for item in memory
+             if item.get("team_id", "shared") == team_id
+             and test_case_id and item.get("test_case_id") == test_case_id),
             None,
         )
+        if record is None:
+            record = next(
+                (
+                    item for item in memory
+                    if item.get("team_id", "shared") == team_id
+                    and item.get("task_description", "").casefold() == cleaned_description.casefold()
+                    and (not test_case_id or not item.get("test_case_id"))
+                ),
+                None,
+            )
         now = datetime.utcnow().isoformat()
         if record is None:
             record = {
-                "task_id": _task_hash(cleaned_description, team_id),
+                "task_id": (
+                    hashlib.sha256(f"{team_id}:id:{test_case_id}".encode("utf-8")).hexdigest()[:16]
+                    if test_case_id else _task_hash(cleaned_description, team_id)
+                ),
                 "task_description": cleaned_description,
                 "team_id": team_id,
                 "created_at": now,
@@ -220,6 +305,9 @@ def save_replay_task(
             memory.append(record)
 
         record["optimized_task"] = optimized_task.strip()
+        if test_case_id:
+            record["test_case_id"] = test_case_id
+        record["task_description"] = cleaned_description
         record["steps"] = replayable_steps
         record["updated_at"] = now
         record["success_count"] = record.get("success_count", 0) + 1
@@ -263,8 +351,10 @@ def create_manual_test_case(task_description: str, team_id: str) -> dict:
 
 
 @_locked
-def update_test_case(task_id: str, team_id: str, task_description: str) -> Optional[dict]:
-    """Update the text of a test case owned by the specified team."""
+def update_test_case(
+    task_id: str, team_id: str, task_description: str, test_case_id: str | None = None,
+) -> Optional[dict]:
+    """Update a case without changing its internal identity or replay steps."""
     cleaned_description = task_description.strip()
     if not cleaned_description:
         raise ValueError("Test case description cannot be empty")
@@ -279,13 +369,25 @@ def update_test_case(task_id: str, team_id: str, task_description: str) -> Optio
     )
     if record is None:
         return None
-    if any(
+    if cleaned_description.casefold() != record.get("task_description", "").casefold() and any(
         item.get("task_id") != task_id
         and item.get("team_id", "shared") == team_id
         and item.get("task_description", "").casefold() == cleaned_description.casefold()
         for item in memory
     ):
         raise ValueError("This team already has the same test case")
+    if test_case_id is not None:
+        if not isinstance(test_case_id, str) or len(test_case_id.strip()) > 200:
+            raise ValueError("Test Case ID must be a string of at most 200 characters")
+        test_case_id = test_case_id.strip()
+        if test_case_id and any(
+            item.get("task_id") != task_id
+            and item.get("team_id", "shared") == team_id
+            and item.get("test_case_id") == test_case_id
+            for item in memory
+        ):
+            raise ValueError("This team already has the same Test Case ID")
+        record["test_case_id"] = test_case_id
 
     record["task_description"] = cleaned_description
     record["updated_at"] = datetime.utcnow().isoformat()
@@ -342,6 +444,7 @@ def list_all_tasks(team_id: Optional[str] = None, include_steps: bool = False) -
     for record in memory:
         task = {
             "task_id": record["task_id"],
+            "test_case_id": record.get("test_case_id", ""),
             "task_description": record["task_description"],
             "optimized_task": record.get("optimized_task", ""),
             "step_count": len(record.get("steps", [])),

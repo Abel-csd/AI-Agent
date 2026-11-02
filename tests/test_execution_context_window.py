@@ -12,7 +12,9 @@ import httpx
 from openai import BadRequestError
 
 from backend.config import _load_response_chain_max_images
-from backend.agent.context_window import RecordingExecutor, build_rollover_input, is_image_limit_error
+from backend.agent.context_window import (
+    RecordingExecutor, build_rollover_input, is_image_limit_error, is_previous_response_not_found,
+)
 from backend.agent.cost_tracker import CostTracker
 from backend.agent.execution_context import ExecutionContext
 from backend.agent.phase_execution import run_execution_phase
@@ -24,6 +26,14 @@ def api_error(message="Exceeded maximum number of images (50) allowed in the req
     return BadRequestError(message, response=httpx.Response(
         400, request=httpx.Request("POST", "https://example.test/responses"),
     ), body={"error": {"message": message, "param": "input"}})
+
+
+def missing_response_error(response_id="response-1"):
+    error = api_error(f"Previous response with id '{response_id}' not found.")
+    error.body["error"].update(
+        code="previous_response_not_found", param="previous_response_id",
+    )
+    return error
 
 
 def count_images(value):
@@ -53,6 +63,16 @@ class ContextWindowUnitTests(unittest.TestCase):
         for error in (api_error("Invalid image"), api_error("Context length exceeded"),
                       RuntimeError("Exceeded maximum number of images (50) allowed in the request.")):
             self.assertFalse(is_image_limit_error(error))
+
+    def test_only_missing_parent_response_is_recoverable(self):
+        self.assertTrue(is_previous_response_not_found(missing_response_error(), "response-1"))
+        exact = api_error("Previous response with id 'response-1' not found.")
+        exact.body["error"]["param"] = "previous_response_id"
+        self.assertTrue(is_previous_response_not_found(exact, "response-1"))
+        self.assertFalse(is_previous_response_not_found(exact, "response-2"))
+        for error in (api_error(), api_error("Invalid previous_response_id"),
+                      RuntimeError("previous_response_not_found")):
+            self.assertFalse(is_previous_response_not_found(error, "response-1"))
 
     def test_snapshot_preserves_exact_requirements_and_unresolved_replay_evidence(self):
         ctx = ExecutionContext(
@@ -237,6 +257,67 @@ class ContextWindowExecutionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.executed, [1, 2])
                 self.assertEqual(self.ctx.final_verdict, "BLOCKED")
                 self.assertEqual(self.ctx.successful_steps[-1]["observed_outcome"], "Final result visible")
+
+    async def test_missing_response_recovers_without_reexecuting_action(self):
+        for streaming in (False, True):
+            for output_type in ("computer_screenshot", "input_image"):
+                with self.subTest(streaming=streaming, output_type=output_type):
+                    self.prepare(1, output_type=output_type)
+                    self.errors[0] = missing_response_error()
+                    await self.run_case(streaming=streaming)
+                    self.assertEqual(len(self.requests), 2)
+                    self.assertEqual(self.executed, [1])
+                    self.capture.assert_awaited_once()
+                    self.assertNotIn("previous_response_id", self.requests[1])
+                    self.assertEqual(count_images(self.requests[1]["input"]), 1)
+                    self.assertEqual(snapshot(self.requests[1])["original_user_task"], self.ctx.task)
+                    self.assertEqual(snapshot(self.requests[1])["remaining_action_rounds"], 0)
+                    self.assertEqual(self.ctx.context_rollovers, 1)
+                    self.assertEqual(self.ctx.final_verdict, "COMPLETE")
+                    self.assertEqual(self.ctx.successful_steps[0]["observed_outcome"], "Result after call 1")
+                    self.assertEqual(self.tracker.ai_total_input_tokens, 6)
+
+    async def test_missing_response_after_missing_call_retry_still_recovers(self):
+        self.prepare(1)
+        self.errors = {
+            0: api_error("No tool call found for computer call with call_id call-1."),
+            1: missing_response_error(),
+        }
+        await self.run_case()
+        self.assertEqual(len(self.requests), 3)
+        self.assertEqual(self.executed, [1])
+        self.assertNotIn("previous_response_id", self.requests[2])
+
+    async def test_missing_response_fresh_chain_failure_is_not_retried(self):
+        self.prepare(1)
+        self.errors = {0: missing_response_error(), 1: missing_response_error()}
+        with self.assertRaises(BadRequestError):
+            await self.run_case()
+        self.assertEqual(len(self.requests), 2)
+        self.assertEqual(self.executed, [1])
+        self.assertEqual(self.ctx.context_rollovers, 0)
+
+    async def test_missing_response_in_completion_check_recovers_with_current_screen(self):
+        for streaming in (False, True):
+            with self.subTest(streaming=streaming):
+                self.prepare(3)
+                self.initial.output = [SimpleNamespace(type="text", text="Please check the result.")]
+                self.responses_override[2] = SimpleNamespace(
+                    id="response-2", status="completed",
+                    output=[SimpleNamespace(type="text", text="FINAL_VERDICT: COMPLETE")],
+                    usage=SimpleNamespace(input_tokens=3, output_tokens=2),
+                )
+                self.errors[0] = missing_response_error()
+                await self.run_case(streaming=streaming)
+                self.assertEqual(len(self.requests), 2)
+                self.assertEqual(self.executed, [])
+                self.capture.assert_awaited_once()
+                self.assertNotIn("previous_response_id", self.requests[1])
+                self.assertEqual(count_images(self.requests[1]["input"]), 1)
+                self.assertIn("Do not repeat or modify", self.requests[1]["input"][1]["content"])
+                self.assertEqual(self.ctx.context_rollovers, 1)
+                self.assertTrue(self.ctx.just_auto_replied)
+                self.assertEqual(self.ctx.final_verdict, "COMPLETE")
 
     async def test_image_limit_fallback_reuses_same_screenshot_without_reexecution(self):
         for streaming in (False, True):
